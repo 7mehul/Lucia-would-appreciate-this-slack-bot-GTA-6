@@ -1,0 +1,81 @@
+// Sends, celebrates, restores and closes job cards in Slack. Used for demo jobs and real
+// tickets alike.
+
+import type { Delivery } from "../core/engine.js";
+import type { SentCard } from "../core/store.js";
+import type { DoneCard, JobCard } from "../render/model.js";
+import { renderDoneGif, renderJobCardPng } from "../render/render.js";
+import {
+  cardAltText,
+  closedBlocks,
+  doneBlocks,
+  fallbackText,
+  jobBlocks,
+  workingBlocks,
+  type JobState,
+  type TaskRef,
+} from "./blocks.js";
+import { uploadImage, waitForPreview, withFileRetry, type SlackClient } from "./files.js";
+import { withPhoto } from "./people.js";
+
+export class SlackDelivery implements Delivery {
+  constructor(private readonly client: SlackClient) {}
+
+  /** DMs a job card. Posting to a user ID lands in that person's DM with the app. */
+  async sendJob(to: string, job: JobCard, info: { url: string; task?: TaskRef; demo?: boolean }): Promise<SentCard> {
+    const png = await renderJobCardPng(await withPhoto(this.client, job));
+    const cardFileId = await uploadImage(this.client, png, "job.png", cardAltText(job));
+    const state: JobState = { job, url: info.url, cardFileId, demo: info.demo ?? false, task: info.task };
+    const res = await withFileRetry(() =>
+      this.client.chat.postMessage({ channel: to, text: fallbackText(job), blocks: jobBlocks(state) }),
+    );
+    if (!res.channel || !res.ts) throw new Error("Slack didn't say where the message went");
+    return { channel: res.channel, ts: res.ts, cardFileId };
+  }
+
+  /** "Marking it done…", so the click feels instant. */
+  async showWorking(card: SentCard, state: JobState): Promise<void> {
+    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: fallbackText(state.job), blocks: workingBlocks(state) });
+  }
+
+  /** Swaps the card for the done line and attaches the +♥ animation to the same message. */
+  async celebrate(card: SentCard, state: JobState, done: DoneCard, opts: { canUndo: boolean; where?: string }): Promise<void> {
+    const thanks = `${done.sender.name} ${done.thanks}`;
+    const alt = `Done: ${state.job.objective}. ${thanks} +${done.rep} rep.`;
+    // Slack shows attached GIFs at up to 480px wide, so 1x is plenty.
+    const gif = await renderDoneGif(await withPhoto(this.client, done), { scale: 1 });
+    const gifFileId = await uploadImage(this.client, gif, "done.gif", alt, `+♥ ${state.job.objective}`);
+    try {
+      await waitForPreview();
+      const doneState: JobState = { ...state, gifFileId };
+      // A GIF in an image block wouldn't play; an attached one does.
+      await withFileRetry(() =>
+        this.client.chat.update({
+          channel: card.channel,
+          ts: card.ts,
+          text: `Job done: ${state.job.objective}`,
+          blocks: doneBlocks(doneState, thanks, new Date(), opts),
+          file_ids: [gifFileId],
+        }),
+      );
+    } catch (err) {
+      // Don't leave an orphaned animation in the workspace's files.
+      await this.client.files.delete({ file: gifFileId }).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /** Undo: brings the card back and removes the animation. */
+  async restore(card: SentCard, state: JobState): Promise<void> {
+    const { gifFileId, undo: _undo, rep: _rep, ...job } = state;
+    // An empty file_ids list detaches the animation; then delete it so it doesn't linger.
+    // (Detach first, delete second, and the message stays clean.)
+    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: fallbackText(job.job), blocks: jobBlocks(job), file_ids: [] });
+    if (gifFileId) await this.client.files.delete({ file: gifFileId }).catch(() => undefined);
+  }
+
+  /** The job went away without being done. */
+  async close(card: SentCard, state: JobState, note: string): Promise<void> {
+    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: `${note} ${state.job.objective}`, blocks: closedBlocks(state, note) });
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "transitions": [
+    { "id": "11", "name": "Back to To Do", "to": { "id": "1", "name": "To Do", "statusCategory": { "key": "new" } } },
+    { "id": "21", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
+    { "id": "31", "name": "Won't do", "to": { "id": "7", "name": "Won't Do", "statusCategory": { "key": "done" } } },
+    { "id": "41", "name": "Finish", "to": { "id": "5", "name": "Done", "statusCategory": { "key": "done" } } }
+  ]
+}

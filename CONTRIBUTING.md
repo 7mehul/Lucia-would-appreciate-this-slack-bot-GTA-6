@@ -4,7 +4,7 @@
 
 - 🐛 **Try it** in your workspace and [open an issue](../../issues/new/choose) when something breaks or feels off.
 - 🎨 **Art:** new map palettes, illustrated avatars, animation ideas.
-- 🧩 **Connectors:** Jira first, then Linear, Asana, GitHub Issues, Trello…
+- 🧩 **Connectors:** Jira and Linear are in; GitHub Issues, Asana, Trello and friends are waiting. [It's a small job.](docs/CONNECTORS.md#write-your-own)
 - 📝 **Docs:** clearer setup steps, screenshots, translations.
 
 Not sure where to start? Look for issues labelled [`good first issue`](../../labels/good%20first%20issue), or open one
@@ -34,22 +34,28 @@ npm run dev         # restarts on every save
 | `npm run dev` | Runs the bot and reloads on changes |
 | `npm run preview` | Renders sample cards and the animation into `preview/` |
 | `npm run assets` | Re-renders the README images in `docs/assets/` |
+| `npm test` | Runs the tests (CI runs this) |
 | `npm run typecheck` | Type-checks everything (CI runs this) |
 | `npm run build` | Compiles to `dist/` |
+| `npm run new-connector -- <name>` | Starts a new connector, with a test |
+| `npm run connector:try -- <name>` | Lists your real tasks and renders their cards, read-only |
+
+**No ticket tool to test with?** Put `CREW_SANDBOX=on` in `.env` and drive a pretend one with `/crew sandbox`.
 
 ## Find your way around
 
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) has a tour of the code and the design. In short:
 
 - `src/render/`: everything visual. Start with `card.ts` (the card) and `map.ts` (the backdrop).
-- `src/slack/`: Block Kit messages, uploads, and profile photos.
-- `src/index.ts`: the Slack handlers that tie it together.
+- `src/connectors/`: one file per ticket tool, plus `kit.ts` (the interface).
+- `src/core/`: the engine that syncs tools and decides which cards to send.
+- `src/slack/`: Block Kit messages, buttons, `/crew`, uploads, and profile photos.
 
 ## Make a change
 
 1. Fork the repo and create a branch: `git checkout -b my-change`.
 2. Make your change. Keep it focused: one idea per pull request.
-3. Run `npm run typecheck`, and `npm run preview` if you touched anything visual.
+3. Run `npm test` and `npm run typecheck`, and `npm run preview` if you touched anything visual.
 4. Open a pull request and fill in the template. **For visual changes, include before and after images.** The preview output is perfect for this.
 
 ### Code style
@@ -60,9 +66,9 @@ npm run dev         # restarts on every save
 
 ### Adding a connector
 
-Connectors plug in behind the `Connector` interface described in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#connectors-planned).
-The interface isn't in the code yet, so if you want to build one, open an issue with the
-[connector template](../../issues/new?template=connector_request.yml) first and we'll shape it together.
+Start with `npm run new-connector -- <name>` and follow the [connector guide](docs/CONNECTORS.md#write-your-own).
+Most connectors are one file of 100–200 lines. Opening an issue with the
+[connector template](../../issues/new?template=connector_request.yml) first is welcome, so others know it's taken.
 
 ## The art rules
 

@@ -39,11 +39,12 @@ export function slackPerson(client: SlackClient, userId: string): Promise<Person
   return person;
 }
 
-/** Downloads a photo as a PNG/JPEG data URI. Slack's avatar URLs are public. */
+/** Downloads a photo as a PNG/JPEG data URI. Slack's (and most tools') avatar URLs are public. */
 function photoDataUri(url: string): Promise<string | undefined> {
   let photo = photos.get(url);
   if (!photo) {
     photo = (async () => {
+      if (!url.startsWith("https://")) return undefined;
       try {
         const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
         const type = res.headers.get("content-type")?.split(";")[0] ?? "";
@@ -61,13 +62,14 @@ function photoDataUri(url: string): Promise<string | undefined> {
 }
 
 /**
- * Fills in the sender's profile photo for rendering. Without a photo (no Slack user, or the
- * download failed) the card falls back to the illustration or initials.
+ * Fills in the sender's profile photo for rendering: their Slack photo, or else the ticket
+ * tool's photo URL. Without one (or if the download fails) the card falls back to the
+ * illustration or initials.
  */
 export async function withPhoto<T extends { sender: Sender }>(client: SlackClient, card: T): Promise<T> {
-  const id = card.sender.slackUserId;
-  if (!id || card.sender.avatar) return card;
-  const url = (await slackPerson(client, id))?.photoUrl;
+  const { slackUserId, photoUrl, avatar: existing } = card.sender;
+  if (existing || (!slackUserId && !photoUrl)) return card;
+  const url = slackUserId ? (await slackPerson(client, slackUserId))?.photoUrl : photoUrl;
   const avatar = url ? await photoDataUri(url) : undefined;
   return avatar ? { ...card, sender: { ...card.sender, avatar } } : card;
 }

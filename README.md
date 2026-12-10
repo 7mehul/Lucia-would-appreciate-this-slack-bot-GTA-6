@@ -62,7 +62,9 @@ The card is always "from" a real person, with their real Slack profile photo.
 - 🧑‍🤝‍🧑 **Real faces.** Senders show up with their Slack profile photo. Demo people get hand-made illustrations.
 - 💖 **The +♥ moment.** Done swaps the card for an animation (floating hearts, a DONE badge, rep counting up) in the *same* message. **Undo** puts it all back.
 - ⏰ **Snooze** sends the card back to you later.
-- 🔒 **Nothing to host publicly.** Slack connects over Socket Mode, images are uploaded to Slack privately, and Jira will be polled. No public URL, no webhooks, no accounts.
+- 🎫 **Jira and Linear built in.** Tickets assigned to you arrive as cards. **Done** in Slack closes the ticket, and finishing it in the tool celebrates the card. Reassigned or won't-do tickets tidy themselves away.
+- 🧩 **New tools in an afternoon.** A connector is one small file; Crew works out what changed. `npm run new-connector` starts one, and `npm run connector:try` shows real cards before you touch Slack. [Connector guide →](docs/CONNECTORS.md)
+- 🔒 **Nothing to host publicly.** Slack connects over Socket Mode, images are uploaded to Slack privately, and ticket tools are polled. No public URL, no webhooks, no accounts.
 - 🆓 **Free forever.** MIT licensed, no hosted service. Your team runs its own copy with its own keys.
 - 🤖 **AI objective titles** *(coming)* from any provider you like: Anthropic, OpenAI, Gemini, or any OpenAI-compatible endpoint. Or none.
 
@@ -92,32 +94,55 @@ npm run dev
 In Slack, open **Crew** from the sidebar and press a button on its **Home** tab, or type `/crew demo` anywhere
 (`/crew demo self`, `crew`, `overdue` and `long` show the other cards). Then hit **Done**. 💖
 
+**4. Connect your tickets**
+
+Add Jira or Linear to `.env` and restart. New tickets assigned to anyone whose email matches their Slack account
+arrive as cards from then on:
+
+```bash
+# Jira
+JIRA_BASE_URL=https://yourteam.atlassian.net
+JIRA_EMAIL=crew-bot@yourteam.com
+JIRA_API_TOKEN=...
+
+# Linear
+LINEAR_API_KEY=lin_api_...
+
+# No tracker handy? A pretend one you drive with /crew sandbox
+CREW_SANDBOX=on
+```
+
+The [connector guide](docs/CONNECTORS.md) has the details for each. Type `/crew help` in Slack for everything else.
+
 > **No Slack handy?** `npm run preview` renders every card and the +♥ animation into `preview/`.
 
 ## 🧠 How it works
 
 ```mermaid
 flowchart LR
-    T["🎫 Ticket assigned<br/>(Jira, soon)"] --> C["🤖 Crew<br/>on your machine"]
+    T["🎫 Jira · Linear · …"] -- "polled every minute" --> C["🤖 Crew<br/>on your machine"]
     C -- "render card<br/>Satori + resvg" --> C
     C -- "DM over Socket Mode" --> S["💬 Slack"]
     S -- "you hit Done" --> C
     C -- "+♥ animation<br/>same message" --> S
+    C -- "marks it done" --> T
 ```
 
 - **Cards are drawn locally.** [Satori](https://github.com/vercel/satori) lays out the card, [resvg](https://github.com/yisibl/resvg-js) turns it into pixels, and [gifenc](https://github.com/mattdesl/gifenc) makes the +♥ GIF. Only changed pixels are stored per frame, so the animation stays around 100 KB.
 - **Slack never has to reach you.** Socket Mode is an outbound WebSocket, and images are uploaded privately and attached to the message.
-- **The details** (why the GIF is attached rather than put in an image block, sender rules, the connector interface) are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+- **Connectors are tiny.** Each one only lists assigned tasks and marks them done. Crew compares each sync with the last to spot what changed, so every tool behaves the same.
+- **The details** (why the GIF is attached rather than put in an image block, sender rules, how syncing works) are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## 🗺️ Roadmap
 
 - [x] Card renderer with map backdrops, real photos and illustrated avatars
 - [x] Slack: demo jobs, Done / Undo / Snooze, +♥ animation in the same message
-- [ ] **Jira connector**: polling, sender rules, Done moves the ticket
+- [x] **Connector kit**, plus **Jira**, **Linear** and a **sandbox**: polling, sender rules, Done and Undo move the ticket
+- [x] Rep, levels and streaks
 - [ ] **AI objective titles** with any provider, plus a plain fallback
 - [ ] Docker image and one-click deploys
-- [ ] More connectors: Linear, Asana, GitHub Issues, Trello…
-- [ ] Game layer: levels, streaks, an opt-in weekly leaderboard
+- [ ] More connectors: GitHub Issues, Asana, Trello, ClickUp…
+- [ ] Due-soon nudges, a weekly recap, an opt-in leaderboard
 - [ ] Verified on Slack's mobile apps
 
 ## 🤝 Contributing
@@ -130,8 +155,9 @@ in your workspace and telling us what broke.
 | Check the cards and animation on Slack for iOS and Android | ✅ |
 | Add a new map palette (night city, snow, desert…) | ✅ |
 | Draw another illustrated demo avatar | ✅ |
-| Build the Jira connector | |
-| Add a Linear / Asana / GitHub Issues connector | |
+| Add a GitHub Issues, Asana or Trello connector ([guide](docs/CONNECTORS.md#write-your-own)) | ✅ |
+| Try the Jira or Linear connector on your team and report what's odd | ✅ |
+| AI objective titles with any provider | |
 
 Start with [**CONTRIBUTING.md**](CONTRIBUTING.md). It covers setup, a tour of the code, and how to add a connector.
 Please also read the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues privately ([SECURITY.md](SECURITY.md)).
@@ -140,7 +166,7 @@ Please also read the [Code of Conduct](CODE_OF_CONDUCT.md), and report security 
 
 **Does it cost anything?** No. You create your own Slack app and run Crew yourself. AI titles are optional and use your own key.
 
-**Where does my data go?** Nowhere new. Crew runs wherever you run it and talks only to Slack (and, soon, your Jira and your AI provider).
+**Where does my data go?** Nowhere new. Crew runs wherever you run it and talks only to Slack and the ticket tools you connect. It keeps a small state file (`data/crew-state.json`) with ticket keys, titles and who's linked to whom.
 
 **Is this an official game thing?** No. It's an unofficial, fan-made project inspired by the viral
 "<em>Lucia will appreciate this</em>" objective-card meme. It isn't affiliated with or endorsed by Rockstar Games or

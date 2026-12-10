@@ -8,8 +8,11 @@ const schema = z.object({
   SLACK_APP_TOKEN: z
     .string({ error: "is missing (Slack app → Basic Information → App-Level Tokens)" })
     .startsWith("xapp-", "should start with xapp- (Slack app → Basic Information → App-Level Tokens)"),
-  JIRA_BASE_URL: z.url().optional(),
   SNOOZE_MINUTES: z.coerce.number().int().positive().default(60),
+  /** How often to check ticket tools for changes. */
+  POLL_SECONDS: z.coerce.number().int().min(10, "should be at least 10").default(60),
+  /** Where Crew keeps its memory (crew-state.json). Keep it between restarts. */
+  DATA_DIR: z.string().default("data"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
 

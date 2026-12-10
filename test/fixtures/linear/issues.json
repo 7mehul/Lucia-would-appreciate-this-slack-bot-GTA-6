@@ -1,0 +1,35 @@
+{
+  "data": {
+    "issues": {
+      "nodes": [
+        {
+          "id": "9b2c0e1a-0000-4000-8000-000000000001",
+          "identifier": "DES-7",
+          "title": "Refresh the empty states",
+          "description": "The **empty states** feel sad. Make them friendly.\n\n![shot](https://uploads.linear.app/x.png)",
+          "url": "https://linear.app/acme/issue/DES-7/refresh-the-empty-states",
+          "dueDate": "2026-12-12",
+          "priority": 2,
+          "updatedAt": "2026-12-10T09:30:00.000Z",
+          "state": { "id": "st-started", "name": "In Progress", "type": "started" },
+          "assignee": { "id": "lu-mehul", "name": "Mehul A", "email": "mehul@example.com", "avatarUrl": "https://public.linear.app/mehul.png" },
+          "team": { "key": "DES", "name": "Design" }
+        },
+        {
+          "id": "9b2c0e1a-0000-4000-8000-000000000002",
+          "identifier": "DES-8",
+          "title": "Same as DES-7",
+          "description": null,
+          "url": "https://linear.app/acme/issue/DES-8/same",
+          "dueDate": null,
+          "priority": 0,
+          "updatedAt": "2026-12-10T09:31:00.000Z",
+          "state": { "id": "st-dup", "name": "Duplicate", "type": "duplicate" },
+          "assignee": { "id": "lu-priya", "name": "Priya Shah", "email": "priya@example.com", "avatarUrl": null },
+          "team": { "key": "DES", "name": "Design" }
+        }
+      ],
+      "pageInfo": { "hasNextPage": false, "endCursor": null }
+    }
+  }
+}

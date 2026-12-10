@@ -3,10 +3,18 @@ import type { JobCard } from "../render/model.js";
 
 type KnownBlock = types.KnownBlock;
 
+/** Which ticket a card is about. */
+export interface TaskRef {
+  connector: string;
+  id: string;
+  /** "Jira", "Linear": for messages like "Open in Jira". */
+  tool: string;
+}
+
 /**
- * Everything a button needs to redraw the message. Stored in the button's `value`,
- * which Slack caps at 2,000 characters. Fine for demo jobs; real Jira jobs (with
- * avatar images) will keep this in the database and put only an ID in the button.
+ * Everything a button needs to redraw the message. Stored in the button's `value`, which
+ * Slack caps at 2,000 characters, so it holds short text and IDs only (photos are fetched
+ * when drawing).
  */
 export interface JobState {
   job: JobCard;
@@ -14,10 +22,16 @@ export interface JobState {
   url: string;
   /** Slack file ID of the rendered job card. */
   cardFileId: string;
-  /** "Demo job" vs a real Jira job. */
+  /** A demo job: nothing in any ticket tool changes. */
   demo: boolean;
+  /** The real ticket behind the card (not set for demos). */
+  task?: TaskRef;
   /** Slack file ID of the +♥ animation, once the job is done (so Undo can remove it). */
   gifFileId?: string;
+  /** What the connector needs to undo "done" (for example the previous status). */
+  undo?: string;
+  /** Rep given for finishing it, so Undo can take it back. */
+  rep?: number;
 }
 
 /** The state as a button value. Photos are fetched at render time, never stored here. */
@@ -74,10 +88,10 @@ export function jobBlocks(state: JobState): KnownBlock[] {
       elements: [
         { type: "button", action_id: "job_done", style: "primary", text: plain("Done"), value },
         { type: "button", action_id: "job_snooze", text: plain("Snooze"), value },
-        { type: "button", action_id: "job_open", text: plain(state.demo ? "Open ticket" : "Open in Jira"), url: state.url },
+        { type: "button", action_id: "job_open", text: plain(state.task ? `Open in ${state.task.tool}` : "Open ticket"), url: state.url },
       ],
     },
-    note(state.demo ? "Demo job. Nothing in Jira changes." : "Reply in thread to add a note to the ticket."),
+    note(state.demo ? "Demo job. Nothing in any ticket tool changes." : `Done marks it done in ${state.task?.tool ?? "the tracker"} too.`),
   ];
 }
 
@@ -91,16 +105,24 @@ export function workingBlocks(state: JobState): KnownBlock[] {
  * same message (Slack shows attached files below the blocks). It's attached rather than put in
  * an image block because Slack shows uploaded GIFs in image blocks as a still first frame.
  */
-export function doneBlocks(state: JobState, thanks: string, at: Date): KnownBlock[] {
+export function doneBlocks(state: JobState, thanks: string, at: Date, opts: { canUndo?: boolean; where?: string } = {}): KnownBlock[] {
   const sentence = /[.!?]$/.test(thanks) ? thanks : `${thanks}.`;
+  const canUndo = opts.canUndo ?? true;
+  const section: KnownBlock = {
+    type: "section",
+    block_id: freshId("done"),
+    text: { type: "mrkdwn", text: `:white_check_mark: *${state.job.objective}* is done. ${sentence}` },
+    ...(canUndo ? { accessory: { type: "button", action_id: "job_undo", text: plain("Undo"), value: stateValue(state) } } : {}),
+  };
+  const where = opts.where ? ` ${opts.where}` : "";
+  return [section, note(`Marked done${where} at ${slackTime(at)}${state.demo ? " (demo)" : ""}`)];
+}
+
+/** The job went away without being done (won't do, reassigned…): no +♥, just a quiet note. */
+export function closedBlocks(state: JobState, why: string): KnownBlock[] {
   return [
-    {
-      type: "section",
-      block_id: freshId("done"),
-      text: { type: "mrkdwn", text: `:white_check_mark: *${state.job.objective}* is done. ${sentence}` },
-      accessory: { type: "button", action_id: "job_undo", text: plain("Undo"), value: stateValue(state) },
-    },
-    note(`Marked done at ${slackTime(at)}${state.demo ? " (demo)" : ""}`),
+    { type: "section", block_id: freshId("closed"), text: { type: "mrkdwn", text: `~${state.job.objective}~` } },
+    note(why),
   ];
 }
 

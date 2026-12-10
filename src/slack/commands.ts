@@ -1,0 +1,228 @@
+// /crew: help, demo, status, sync, link, unlink, sandbox.
+
+import type { App, BlockAction, ButtonAction, RespondFn } from "@slack/bolt";
+import type { Person } from "../connectors/kit.js";
+import { isSandbox } from "../connectors/sandbox.js";
+import type { Delivery, Engine } from "../core/engine.js";
+import { levelFor } from "../core/players.js";
+import type { Store } from "../core/store.js";
+import { describe } from "./buttons.js";
+import { sendDemoJob } from "./demo-jobs.js";
+import type { SlackClient } from "./files.js";
+import { homeView, statusLine } from "./home.js";
+import { randomTeammate, slackPerson } from "./people.js";
+
+const HELP = [
+  "*Crew commands*",
+  "`/crew demo [self | crew | overdue | long]`: send yourself a demo job",
+  "`/crew status`: connected tools, your links and your rep",
+  "`/crew link <your name or email>`: when your email in Jira or Linear isn't your Slack email",
+  "`/crew unlink <tool>`: undo a link",
+  "`/crew sync`: check for new tickets now",
+  "`/crew sandbox`: pretend tickets, when the sandbox is on",
+].join("\n");
+
+const SANDBOX_HELP = [
+  "*Sandbox*: a pretend ticket tool, for trying Crew without Jira or Linear.",
+  "`/crew sandbox new [title]`: a teammate assigns you a ticket",
+  "`/crew sandbox self [title]`: you assign yourself one",
+  "`/crew sandbox bot [title]`: an automation assigns one",
+  "`/crew sandbox overdue [title]`: one that was due yesterday",
+  "`/crew sandbox done <KEY>`: finish it in the \"tool\" (the card celebrates)",
+  "`/crew sandbox cancel <KEY>` · `/crew sandbox reopen <KEY>` · `/crew sandbox list`",
+].join("\n");
+
+interface Deps {
+  engine: Engine;
+  store: Store;
+  delivery: Delivery;
+}
+
+export function registerCommands(app: App, deps: Deps): void {
+  const { engine, store, delivery } = deps;
+
+  const publishHome = (client: SlackClient, userId: string) =>
+    client.views.publish({ user_id: userId, view: homeView(engine.statuses(), store.linksFor(userId)) });
+
+  app.event("app_home_opened", async ({ event, client, logger }) => {
+    if (event.tab !== "home") return;
+    await publishHome(client, event.user).catch((e: unknown) => logger.error(e));
+  });
+
+  app.action(/^home_demo_/, async ({ ack, body, client, logger }) => {
+    await ack();
+    const b = body as BlockAction;
+    const scenario = (b.actions[0] as ButtonAction | undefined)?.value ?? "assigned";
+    await sendDemoJob(client, delivery, b.user.id, scenario).catch((e: unknown) => logger.error("Couldn't send demo job", e));
+  });
+
+  app.command("/crew", async ({ ack, command, client, respond, logger }) => {
+    const text = command.text.trim();
+    const [sub = "help", ...rest] = text.split(/\s+/);
+    const arg = rest.join(" ");
+    const userId = command.user_id;
+    const say = (t: string) => respond({ response_type: "ephemeral", text: t });
+    await ack();
+    try {
+      switch (sub.toLowerCase()) {
+        case "demo": {
+          const dm = await sendDemoJob(client, delivery, userId, arg || "assigned");
+          // Only point the way when the command was typed somewhere other than the Crew DM.
+          if (dm !== command.channel_id) await say("Sent you a demo job. It's in your DM with Crew.");
+          return;
+        }
+        case "status":
+          return void (await say(statusText(engine, store, userId)));
+        case "sync": {
+          const ids = engine.statuses().map((s) => s.id);
+          if (!ids.length) return void (await say("No ticket tool is connected, so there's nothing to sync."));
+          await Promise.all(ids.map((id) => engine.syncNow(id)));
+          return void (await say(`Synced. ${engine.statuses().map(statusLine).join("\n")}`));
+        }
+        case "link":
+          return void (await link(engine, store, userId, arg, respond));
+        case "unlink": {
+          const tool = arg.toLowerCase();
+          if (!tool) return void (await say("Which tool? For example `/crew unlink jira`."));
+          return void (await say(store.unlink(tool, userId) ? `Unlinked from ${tool}. You'll be matched by email again.` : `You weren't linked to ${tool}.`));
+        }
+        case "sandbox":
+          return void (await sandbox(engine, client, userId, arg, say));
+        default:
+          return void (await say(HELP));
+      }
+    } catch (err) {
+      logger.error(`/crew ${text} failed`, err);
+      await say(`That didn't work: ${describe(err)}`).catch(() => undefined);
+    }
+  });
+
+  // "That's me" on a /crew link result.
+  app.action("link_pick", async ({ ack, body, respond }) => {
+    await ack();
+    const b = body as BlockAction;
+    const value = (b.actions[0] as ButtonAction | undefined)?.value;
+    if (!value) return;
+    const pick = JSON.parse(value) as { c: string; id: string; name: string };
+    const tool = engine.connector(pick.c)?.name ?? pick.c;
+    const owner = store.link(pick.c, pick.id);
+    if (owner && owner !== b.user.id) {
+      await respond({ replace_original: true, text: `${pick.name} in ${tool} is already linked to <@${owner}>. They can run \`/crew unlink ${pick.c}\` first.` });
+      return;
+    }
+    store.setLink(pick.c, pick.id, b.user.id);
+    await respond({ replace_original: true, text: `Linked: you're *${pick.name}* in ${tool}. New tickets assigned to them will come to you here.` });
+  });
+}
+
+function statusText(engine: Engine, store: Store, userId: string): string {
+  const statuses = engine.statuses();
+  const tools = statuses.length ? statuses.map(statusLine).join("\n") : "No ticket tool connected yet. Add Jira or Linear to `.env`.";
+  const links = store.linksFor(userId);
+  const p = store.player(userId);
+  const you = [
+    links.length ? `Linked by hand: ${links.join(", ")}` : "Matched by email (no manual links)",
+    `Rep: ${p.rep} · level ${levelFor(p.rep)} · ${p.jobsDone} job${p.jobsDone === 1 ? "" : "s"} done · ${p.streakDays}-day streak`,
+  ];
+  return `${tools}\n\n*You*\n${you.join("\n")}`;
+}
+
+async function link(engine: Engine, store: Store, userId: string, query: string, respond: RespondFn): Promise<void> {
+  if (!query) {
+    await respond({ response_type: "ephemeral", text: "Who are you in your ticket tool? For example `/crew link Mehul` or `/crew link me@work.com`." });
+    return;
+  }
+  const tools = engine.statuses().map((s) => engine.connector(s.id)!).filter((c) => c.searchPeople && c.id !== "sandbox");
+  if (!tools.length) {
+    await respond({ response_type: "ephemeral", text: "No connected tool supports linking." });
+    return;
+  }
+  const results = await Promise.all(
+    tools.map(async (c) => ({ c, people: await c.searchPeople!(query).catch(() => [] as Person[]) })),
+  );
+  const blocks = results.flatMap(({ c, people }) =>
+    people.slice(0, 5).map((p) => {
+      const mine = store.link(c.id, p.id) === userId;
+      return {
+        type: "section" as const,
+        text: { type: "mrkdwn" as const, text: `*${p.name}* in ${c.name}${p.email ? ` · ${p.email}` : ""}${mine ? " · linked to you" : ""}` },
+        accessory: {
+          type: "button" as const,
+          action_id: "link_pick",
+          text: { type: "plain_text" as const, text: "That's me" },
+          value: JSON.stringify({ c: c.id, id: p.id, name: p.name }),
+        },
+      };
+    }),
+  );
+  if (!blocks.length) {
+    await respond({ response_type: "ephemeral", text: `Nobody in ${tools.map((c) => c.name).join(" or ")} matches "${query}".` });
+    return;
+  }
+  await respond({ response_type: "ephemeral", text: "Which one is you?", blocks: [{ type: "section", text: { type: "mrkdwn", text: "Which one is you?" } }, ...blocks] });
+}
+
+function yesterday(): string {
+  const d = new Date(Date.now() - 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const SAMPLE_TITLES = [
+  "Fix the flaky login test",
+  "Update the onboarding emails",
+  "Add dark mode to settings",
+  "Speed up the search page",
+  "Write the Q1 launch notes",
+];
+
+async function sandbox(engine: Engine, client: SlackClient, userId: string, arg: string, say: (t: string) => Promise<unknown>): Promise<void> {
+  const sbx = engine.connector("sandbox");
+  if (!isSandbox(sbx)) {
+    await say("The sandbox is off. Add `CREW_SANDBOX=on` to `.env` and restart Crew.");
+    return;
+  }
+  const [verb = "help", ...rest] = arg.split(/\s+/).filter(Boolean);
+  const title = rest.join(" ") || SAMPLE_TITLES[Math.floor(Math.random() * SAMPLE_TITLES.length)]!;
+  const me = await slackPerson(client, userId);
+  const you: Person = { id: userId, name: me?.firstName ?? "You", slackUserId: userId };
+
+  const assign = async (assignedBy: Person | undefined, extra: { dueAt?: string } = {}) => {
+    const t = sbx.add({ title, assignee: you, assignedBy, description: "A pretend ticket from the Crew sandbox.", ...extra });
+    await engine.syncNow("sandbox");
+    const from = !assignedBy ? "" : assignedBy.id === you.id ? " from yourself" : assignedBy.isBot ? " from an automation" : ` from ${assignedBy.name}`;
+    await say(`Assigned *${t.key}* to you${from}. Your card is in your DM with Crew.`);
+  };
+  const change = async (status: "done" | "canceled" | "open", said: string) => {
+    const key = rest[0];
+    if (!key) return void (await say(`Which ticket? For example \`/crew sandbox ${verb} SBX-1\`.`));
+    const t = sbx.setStatus(key, status);
+    await engine.syncNow("sandbox");
+    await say(`${t.key} ${said}.`);
+  };
+
+  switch (verb.toLowerCase()) {
+    case "new": {
+      const mate = await randomTeammate(client, userId);
+      const person = mate ? await slackPerson(client, mate) : undefined;
+      return assign(mate && person ? { id: mate, name: person.firstName, slackUserId: mate } : { id: "priya", name: "Priya Shah" });
+    }
+    case "self":
+      return assign(you);
+    case "bot":
+      return assign({ id: "automation", name: "Sandbox automation", isBot: true });
+    case "overdue":
+      return assign({ id: "priya", name: "Priya Shah" }, { dueAt: yesterday() });
+    case "done":
+      return change("done", "is done in the sandbox. Watch the card");
+    case "cancel":
+      return change("canceled", "was closed without being done");
+    case "reopen":
+      return change("open", "is open again");
+    case "list": {
+      const tasks = sbx.list();
+      return void (await say(tasks.length ? tasks.map((t) => `${t.key} · ${t.status} · ${t.title}`).join("\n") : "No sandbox tickets yet. Try `/crew sandbox new`."));
+    }
+    default:
+      return void (await say(SANDBOX_HELP));
+  }
+}

@@ -2,7 +2,7 @@
   "name": "crew",
   "version": "0.1.0",
   "private": true,
-  "description": "A free, self-hosted Slack bot that delivers your tickets as game-style job cards, and pays you in +♥ when you finish them.",
+  "description": "A free, self-hosted Slack bot that delivers your tickets as game-style job cards, and pays you in +\u2665 when you finish them.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -29,7 +29,10 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "preview": "tsx scripts/preview.ts",
-    "assets": "tsx scripts/readme-assets.ts"
+    "assets": "tsx scripts/readme-assets.ts",
+    "test": "tsx --test test/*.test.ts test/connectors/*.test.ts",
+    "new-connector": "tsx scripts/new-connector.ts",
+    "connector:try": "tsx scripts/connector-try.ts"
   },
   "dependencies": {
     "@fontsource/anton": "^5.3.1",

@@ -4,22 +4,42 @@ A tour of the design for contributors. Pieces marked *(planned)* aren't built ye
 
 ## The big picture
 
-Crew is one small Node.js process per team. It needs no public URL and no database for the demo:
+Crew is one small Node.js process per team. It needs no public URL and no database:
 
 - **Slack** connects over [Socket Mode](https://api.slack.com/apis/socket-mode), an outbound WebSocket.
 - **Images** are rendered locally and uploaded to Slack privately (`files.uploadV2` without a channel).
-- **Ticket tools** *(planned)* are polled, so they don't need to reach Crew either.
+- **Ticket tools** are polled, so they don't need to reach Crew either.
+- **State** is one JSON file (`data/crew-state.json`), written atomically. A team has hundreds of open tickets, not millions.
 
 ```
 src/
-  index.ts          Slack handlers: demo jobs, Done, Snooze, Undo, App Home, /crew
+  index.ts          Wires it all together and starts
   config.ts         Environment variables, validated with zod
   demo.ts           Sample jobs for /crew demo and the preview script
+  connectors/
+    kit.ts          The Connector interface, Task, defineConnector, requestJson
+    index.ts        The registry: which connectors exist, and turning them on from .env
+    jira.ts         Jira Cloud (REST v3)
+    linear.ts       Linear (GraphQL)
+    sandbox.ts      A pretend tracker in a JSON file, driven by /crew sandbox
+  core/
+    engine.ts       Polls connectors, works out what changed, sends/celebrates/closes cards
+    diff.ts         Previous task + new task → assigned / completed / canceled / reopened
+    store.ts        The state file: tasks seen, cards sent, links, rep
+    identity.ts     Tool person → Slack user (by /crew link, then by email)
+    sender.ts       Who the card is from: a teammate, Future you, or The crew
+    jobs.ts         Task → job card; titles.ts tidies titles, descriptions and due dates
+    players.ts      Rep, levels and streaks
+    done.ts         Job card → done card
   slack/
-    blocks.ts       Block Kit for each message state (job, working, done, snoozed, error)
+    delivery.ts     Sends, celebrates, restores and closes cards in Slack
+    buttons.ts      Done, Snooze, Undo
+    commands.ts     /crew: help, demo, status, sync, link, unlink, sandbox
+    blocks.ts       Block Kit for each message state (job, working, done, closed, snoozed, error)
     files.ts        Private uploads, plus retries while Slack processes a file
     people.ts       Slack names and profile photos, cached in memory
     home.ts         The App Home tab
+    demo-jobs.ts    /crew demo
   render/
     card.ts         The job card and the +♥ animation frames (Satori elements)
     map.ts          The procedural city map behind every card
@@ -30,6 +50,9 @@ src/
 scripts/
   preview.ts        npm run preview: cards and GIF into preview/
   readme-assets.ts  npm run assets: the images in docs/assets/
+  new-connector.ts  npm run new-connector -- <name>: starts a connector
+  connector-try.ts  npm run connector:try -- <name>: read-only check against your account
+test/               npm test: the engine, titles, and each connector against saved responses
 ```
 
 ## Rendering
@@ -58,35 +81,34 @@ or button values, which Slack caps at 2,000 characters.
 | A teammate assigned it | The assigner | +♥ Priya will appreciate this | +♥ Priya appreciated this |
 | You assigned it to yourself | Future you (your photo) | +♥ Future you will appreciate this | … Thanks, past you. |
 | Automation or no assigner | The crew | +♥ The crew will appreciate this | +♥ The crew appreciated this |
-| Overdue *(planned)* | The original assigner | +♥ Priya will really appreciate this | … Finally. |
-| Reopened *(planned)* | Whoever reopened it | TAKE ANOTHER LOOK | |
+| Overdue | The original assigner | +♥ Priya will really appreciate this | … Finally. |
+| Reopened in the tool | The original assigner | TAKE ANOTHER LOOK | |
+| Closed as won't do / duplicate | | ~~Struck through~~, no +♥ | |
+| Reassigned to someone else | | ~~Struck through~~: "Reassigned to Sam" | |
 | Mentioned *(planned)* | The commenter | WEIGH IN | |
 
 Names are first names only, to keep the rhythm of the line.
 
-## Connectors *(planned)*
+## Connectors and syncing
 
-Jira comes first. Every ticket tool plugs in behind one interface, so others can add Linear, Asana, GitHub Issues and more:
+Every ticket tool plugs in behind one small interface ([`src/connectors/kit.ts`](../src/connectors/kit.ts)):
+`fetchAssigned`, `markDone`, and optionally `whoAssigned`, `undoDone` and `searchPeople`. The
+[connector guide](CONNECTORS.md) walks through writing one.
 
-```ts
-interface Connector {
-  id: string;                                   // "jira", "linear", ...
-  poll(since: Date): Promise<TaskEvent[]>;      // default mode: no public URL needed
-  handleWebhook?(req: Request): TaskEvent[];    // optional instant mode
-  markDone(task: TaskRef): Promise<void>;
-  listOpenTasks(user: ToolUser): Promise<Task[]>;
-}
+The engine ([`src/core/engine.ts`](../src/core/engine.ts)) is the same for every tool:
 
-type TaskEvent = {
-  kind: "assigned" | "due_soon" | "overdue" | "mentioned" | "reopened" | "completed";
-  task: Task;
-  actor?: { name: string; avatarUrl?: string; isApp: boolean; isSelf: boolean };
-};
-```
+1. **First sync:** fetch every open, assigned task and remember it. No cards, so nobody is flooded on day one.
+2. **Every `POLL_SECONDS` (60 by default):** fetch tasks updated since the last sync (with two minutes of overlap),
+   check each against `taskSchema`, and compare it with what was stored. `diffTask` turns that into events:
+   *assigned* (new, or a new assignee), *completed*, *canceled* or *reopened*. Open tasks that passed their due
+   date get one "really" nudge.
+3. **Events become cards.** The assignee is matched to Slack (`/crew link`, then email). `whoAssigned` picks the
+   sender, the card is rendered and DMed, and the message's channel and timestamp are stored so later events can
+   update that same message.
+4. **Done from Slack** claims the task first (so a sync running at the same moment can't celebrate it twice), calls
+   `markDone`, then awards rep and celebrates. The connector's undo token rides in the Undo button.
 
-**Jira plan:** an API token for a bot account, a JQL search every ~60 s for recently updated issues assigned to linked
-users, the changelog to find who did what, and Done moves the issue to its "Done" status category. People are matched to
-Slack by email, with a `/crew link` fallback.
+Failures back off exponentially (up to 10 minutes) per connector, and `/crew status` shows the last error.
 
 ## AI objective titles *(planned)*
 

@@ -1,0 +1,11 @@
+{
+  "startAt": 0,
+  "maxResults": 100,
+  "total": 3,
+  "isLast": true,
+  "values": [
+    { "author": { "accountId": "acc-marcus", "displayName": "Marcus Lee", "accountType": "atlassian" }, "items": [{ "field": "assignee", "fieldId": "assignee", "from": null, "to": "acc-mehul", "toString": "Mehul A" }] },
+    { "author": { "accountId": "acc-mehul", "displayName": "Mehul A", "accountType": "atlassian" }, "items": [{ "field": "assignee", "fieldId": "assignee", "from": "acc-mehul", "to": "acc-sam", "toString": "Sam" }] },
+    { "author": { "accountId": "acc-priya", "displayName": "Priya Shah", "accountType": "atlassian", "avatarUrls": { "48x48": "https://avatar-management.example/priya-48.png" } }, "items": [{ "field": "status", "fieldId": "status", "from": "1", "to": "3" }, { "field": "assignee", "fieldId": "assignee", "from": "acc-sam", "to": "acc-mehul", "toString": "Mehul A" }] }
+  ]
+}

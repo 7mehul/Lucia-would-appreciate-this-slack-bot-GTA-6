@@ -2,7 +2,7 @@
 # https://api.slack.com/apps -> Create New App -> From a manifest -> pick your workspace -> paste this.
 display_information:
   name: Crew
-  description: Your Jira tickets, delivered like a job from the crew.
+  description: Your tickets, delivered like a job from the crew.
   background_color: "#1f1b16"
 features:
   app_home:
@@ -14,8 +14,8 @@ features:
     always_online: true
   slash_commands:
     - command: /crew
-      description: Crew commands. Try "/crew demo".
-      usage_hint: demo
+      description: Crew commands. Try "/crew help".
+      usage_hint: help | demo | status | link | sync | sandbox
       should_escape: false
 oauth_config:
   scopes:

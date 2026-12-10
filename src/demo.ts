@@ -1,6 +1,7 @@
+import { doneCardFor } from "./core/done.js";
 import type { DoneCard, JobCard } from "./render/model.js";
 
-// Sample jobs for `/crew demo` and the preview script. Real jobs will come from Jira.
+// Sample jobs for `/crew demo` and the preview script.
 export const demoJobs: Record<string, JobCard> = {
   assigned: {
     objective: "Fix the checkout bug",
@@ -39,8 +40,7 @@ export const demoJobs: Record<string, JobCard> = {
   },
 };
 
+/** Demo jobs always earn the same rep, so the preview images stay the same. */
 export function demoDone(job: JobCard): DoneCard {
-  const thanks = job.sender.name === "Future you" ? "appreciated this. Thanks, past you." : "appreciated this";
-  const key = job.meta.split(" · ")[0] ?? "";
-  return { ...job, thanks, meta: `${key} · done`, rep: 150, level: 4, streakDays: 4 };
+  return doneCardFor(job, { rep: 150, level: 4, streakDays: 4 });
 }

@@ -1,0 +1,47 @@
+{
+  "issues": [
+    {
+      "id": "10042",
+      "key": "ENG-142",
+      "fields": {
+        "summary": "[BE] Checkout 504 on slow 3G",
+        "description": {
+          "type": "doc",
+          "version": 1,
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Checkout times out on slow 3G." }, { "type": "text", "text": " Repro below." }] },
+            { "type": "codeBlock", "content": [{ "type": "text", "text": "curl -v ..." }] }
+          ]
+        },
+        "status": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } },
+        "resolution": null,
+        "assignee": {
+          "accountId": "acc-mehul",
+          "displayName": "Mehul A",
+          "emailAddress": "mehul@example.com",
+          "accountType": "atlassian",
+          "avatarUrls": { "48x48": "https://avatar-management.example/mehul-48.png" }
+        },
+        "duedate": "2026-12-11",
+        "priority": { "name": "Highest" },
+        "project": { "key": "ENG", "name": "Engineering" },
+        "updated": "2026-12-10T09:58:00.000+0000"
+      }
+    },
+    {
+      "id": "10043",
+      "key": "ENG-143",
+      "fields": {
+        "summary": "Old duplicate report",
+        "status": { "id": "6", "name": "Closed", "statusCategory": { "key": "done" } },
+        "resolution": { "name": "Duplicate" },
+        "assignee": { "accountId": "acc-priya", "displayName": "Priya Shah", "emailAddress": null, "accountType": "atlassian" },
+        "duedate": null,
+        "priority": { "name": "Low" },
+        "project": { "key": "ENG", "name": "Engineering" },
+        "updated": "2026-12-10T09:00:00.000+0000"
+      }
+    }
+  ],
+  "isLast": true
+}

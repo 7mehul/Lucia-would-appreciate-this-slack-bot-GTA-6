@@ -7,6 +7,8 @@ export interface Sender {
   avatar?: string;
   /** Slack user whose profile photo to use (fetched and cached at render time). */
   slackUserId?: string;
+  /** Otherwise, a public photo URL from the ticket tool (fetched at render time). */
+  photoUrl?: string;
   /** Illustrated avatar for made-up demo people. Used when there's no photo. */
   persona?: PersonaKey;
   /** Override the initials shown when there's no photo or persona. */
