@@ -81,9 +81,9 @@ export function workingBlocks(state: JobState): KnownBlock[] {
 }
 
 /**
- * The job card collapses to one line once it's done. The +♥ animation is posted as its own
- * file message right below it: Slack only animates GIFs shared as files. In an image block
- * it shows a static thumbnail of the first frame.
+ * The job card collapses to one line once it's done, and the +♥ animation is attached to the
+ * same message (Slack shows attached files below the blocks). It's attached rather than put in
+ * an image block because Slack shows uploaded GIFs in image blocks as a still first frame.
  */
 export function doneBlocks(state: JobState, thanks: string, at: Date): KnownBlock[] {
   const sentence = /[.!?]$/.test(thanks) ? thanks : `${thanks}.`;

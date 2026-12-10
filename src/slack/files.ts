@@ -3,25 +3,22 @@ import type { App } from "@slack/bolt";
 export type SlackClient = App["client"];
 
 /**
- * Uploads an image and returns its file ID.
+ * Uploads an image privately (not posted anywhere) and returns its file ID. The same bot
+ * token must upload and post, or Slack won't let the message show the file.
  *
- * Without `share`, the file stays private (not posted anywhere), for use in an image block
- * as `slack_file: { id }`. The same bot token must upload and post, or Slack won't let the
- * message show the file.
- *
- * With `share`, Slack posts the file as its own message in that channel. That's the only
- * way to get an animated GIF to play.
+ * Two ways to show it:
+ * - In an image block as `slack_file: { id }`. Slack shows a still thumbnail, so GIFs don't play.
+ * - Attached to a message with `chat.update({ file_ids: [id] })`. Slack shows it like a shared
+ *   file, below the message's blocks, and GIFs play. `title` is the label above it.
  */
 export async function uploadImage(
   client: SlackClient,
   data: Buffer,
   filename: string,
   altText: string,
-  share?: { channel: string; title: string },
+  title?: string,
 ): Promise<string> {
-  const args = share
-    ? { file: data, filename, alt_text: altText, channel_id: share.channel, title: share.title }
-    : { file: data, filename, alt_text: altText };
+  const args = title ? { file: data, filename, alt_text: altText, title } : { file: data, filename, alt_text: altText };
   // uploadV2 is typed loosely; it resolves to one files.completeUploadExternal response per upload.
   const res = (await client.files.uploadV2(args)) as {
     files?: Array<{ files?: Array<{ id?: string }> }>;
@@ -32,6 +29,15 @@ export async function uploadImage(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Slack builds an upload's previews in the background (about 1.5s in testing). A file attached
+ * before that shows as a plain file chip until the preview pops in, so give it a moment.
+ * (Checking for real would need the files:read scope; a short wait is simpler.)
+ */
+export function waitForPreview(): Promise<void> {
+  return sleep(1500).then(() => undefined);
+}
 
 /**
  * Slack rejects blocks that reference a file it's still processing (`invalid_blocks`,

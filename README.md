@@ -4,7 +4,8 @@ Your Jira tickets, delivered like a job from the crew.
 
 When a ticket lands on you, Crew DMs you a game-style objective card from whoever assigned it:
 **FIX THE CHECKOUT BUG · +♥ Priya will appreciate this**. Hit **Done** and the card collapses to a
-one-line "done" note while a +♥ animation with rep points and your streak plays below it.
+one-line "done" note, and a +♥ animation with rep points and your streak plays right under it, in
+the same message.
 
 Free and open source. You run your own copy with your own Slack app, Jira token, and (optionally)
 your own AI key. There's no hosted service and nothing to sign up for.

@@ -12,7 +12,7 @@ import {
   workingBlocks,
   type JobState,
 } from "./slack/blocks.js";
-import { uploadImage, withFileRetry, type SlackClient } from "./slack/files.js";
+import { uploadImage, waitForPreview, withFileRetry, type SlackClient } from "./slack/files.js";
 import { homeView } from "./slack/home.js";
 
 const config = loadConfig();
@@ -75,24 +75,35 @@ app.action("job_done", async ({ ack, body, client, logger }) => {
   if (!ctx || inFlight.has(ctx.ts)) return;
   inFlight.add(ctx.ts);
   const { state, channel, ts } = ctx;
+  let gifFileId: string | undefined;
   try {
     await client.chat.update({ channel, ts, text: fallbackText(state.job), blocks: workingBlocks(state) });
 
     const done = demoDone(state.job);
     const thanks = `${done.sender.name} ${done.thanks}`;
     const alt = `Done: ${state.job.objective}. ${thanks} +${done.rep} rep.`;
-    // Slack shows shared GIFs at up to 480px wide, so 1x is plenty (and half the file size of 2x).
+    // Slack shows attached GIFs at up to 480px wide, so 1x is plenty (and half the file size of 2x).
     const gif = await renderDoneGif(done, 1);
-    // Post the animation first, then collapse the card, so there's never a gap.
-    const gifFileId = await uploadImage(client, gif, "done.gif", alt, { channel, title: `+♥ ${state.job.objective}` });
+    gifFileId = await uploadImage(client, gif, "done.gif", alt, `+♥ ${state.job.objective}`);
+    await waitForPreview();
 
-    await client.chat.update({
-      channel,
-      ts,
-      text: `Job done: ${state.job.objective}`,
-      blocks: doneBlocks({ ...state, gifFileId }, thanks, new Date()),
-    });
+    // Swap the card for the done line and attach the animation to this same message.
+    // (A GIF in an image block wouldn't play; an attached one does.)
+    const doneState = { ...state, gifFileId };
+    await withFileRetry(() =>
+      client.chat.update({
+        channel,
+        ts,
+        text: `Job done: ${state.job.objective}`,
+        blocks: doneBlocks(doneState, thanks, new Date()),
+        file_ids: [doneState.gifFileId],
+      }),
+    );
   } catch (err) {
+    if (gifFileId) {
+      // Don't leave an orphaned animation in the workspace's files.
+      await client.files.delete({ file: gifFileId }).catch(() => undefined);
+    }
     logger.error("Couldn't complete the job", err);
     await client.chat
       .update({ channel, ts, text: fallbackText(state.job), blocks: errorBlocks(state, describe(err)) })
@@ -130,13 +141,18 @@ app.action("job_undo", async ({ ack, body, client, logger }) => {
   if (!ctx) return;
   const { state, channel, ts } = ctx;
   const { gifFileId, ...job } = state;
-  if (gifFileId) {
-    // Take the +♥ animation back too. The bot uploaded it, so it can delete it.
-    await client.files.delete({ file: gifFileId }).catch((e: unknown) => logger.warn("Couldn't remove the +♥ animation", e));
+  try {
+    // Bring the card back and detach the animation (an empty file_ids list removes it).
+    await client.chat.update({ channel, ts, text: fallbackText(job.job), blocks: jobBlocks(job), file_ids: [] });
+  } catch (err) {
+    logger.error("Couldn't undo", err);
+    return;
   }
-  await client.chat
-    .update({ channel, ts, text: fallbackText(job.job), blocks: jobBlocks(job) })
-    .catch((e: unknown) => logger.error("Couldn't undo", e));
+  if (gifFileId) {
+    // Then delete it so it doesn't linger in the workspace's files. Detaching first and deleting
+    // second leaves the message clean.
+    await client.files.delete({ file: gifFileId }).catch((e: unknown) => logger.warn("Couldn't delete the +♥ animation", e));
+  }
 });
 
 // Link buttons still send an action; acknowledge it so Slack doesn't show a warning.
