@@ -1,0 +1,30 @@
+export interface Sender {
+  /** Shown on the card, e.g. "Priya", "Future you", "The crew". */
+  name: string;
+  /** Avatar as a data URI (fetched from Jira). Falls back to initials. */
+  avatar?: string;
+  /** Override the initials shown when there's no avatar. */
+  initials?: string;
+}
+
+/** Everything needed to draw a job card. */
+export interface JobCard {
+  /** Short objective, e.g. "Fix the checkout bug". Rendered uppercase. */
+  objective: string;
+  sender: Sender;
+  /** Follows the sender's name: "will appreciate this", "will really appreciate this". */
+  line: string;
+  /** One plain sentence, e.g. "Checkout times out on slow 3G." */
+  detail: string;
+  /** Small print, e.g. "ENG-142 · due tomorrow". */
+  meta: string;
+}
+
+/** The completed version of a job card. */
+export interface DoneCard extends JobCard {
+  /** Follows the sender's name after completion: "appreciated this". */
+  thanks: string;
+  rep: number;
+  level: number;
+  streakDays: number;
+}

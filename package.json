@@ -1,0 +1,33 @@
+{
+  "name": "crew",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Your Jira tickets, delivered like a job from the crew. A self-hosted Slack bot.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "preview": "tsx scripts/preview.ts"
+  },
+  "dependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/inter": "^5.3.1",
+    "@resvg/resvg-js": "^2.6.2",
+    "@slack/bolt": "^5.2.0",
+    "dotenv": "^18.0.10",
+    "gifenc": "^1.0.3",
+    "satori": "^0.64.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,37 @@
+# Create your Slack app from this file:
+# https://api.slack.com/apps -> Create New App -> From a manifest -> pick your workspace -> paste this.
+display_information:
+  name: Crew
+  description: Your Jira tickets, delivered like a job from the crew.
+  background_color: "#1f1b16"
+features:
+  app_home:
+    home_tab_enabled: true
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Crew
+    always_online: true
+  slash_commands:
+    - command: /crew
+      description: Crew commands. Try "/crew demo".
+      usage_hint: demo
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - commands
+      - files:write
+      - im:write
+      - users:read
+      - users:read.email
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_home_opened
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
