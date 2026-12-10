@@ -1,66 +1,156 @@
+<div align="center">
+
+<img src="docs/assets/hero.png" alt="A Crew job card on a city map: INSTALL CREW. Plus a heart: your team will appreciate this." width="760">
+
 # Crew
 
-Your Jira tickets, delivered like a job from the crew.
+**Your tickets, delivered like a job from the crew.**
 
-When a ticket lands on you, Crew DMs you a game-style objective card from whoever assigned it:
-**FIX THE CHECKOUT BUG · +♥ Priya will appreciate this**. Hit **Done** and the card collapses to a
-one-line "done" note, and a +♥ animation with rep points and your streak plays right under it, in
-the same message.
+A free, open-source Slack bot that turns tickets into game-style objective cards,<br>
+then pays you in **+♥** when you finish them.
 
-Free and open source. You run your own copy with your own Slack app, Jira token, and (optionally)
-your own AI key. There's no hosted service and nothing to sign up for.
+[![CI](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/actions/workflows/ci.yml/badge.svg)](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-ef9f27)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-d4537e)](CONTRIBUTING.md)
+[![Self-hosted](https://img.shields.io/badge/hosting-self--hosted-0f6e56)](#-try-it-in-5-minutes)
+[![Node 20+](https://img.shields.io/badge/node-20%2B-534ab7)](https://nodejs.org)
 
-> **Status:** early. The card renderer and the Slack side (demo jobs, Done, Snooze, Undo) work.
-> Jira and AI titles are next. See [PLAN.md](PLAN.md).
+[**Try it**](#-try-it-in-5-minutes) · [**How it works**](#-how-it-works) · [**Roadmap**](#%EF%B8%8F-roadmap) · [**Contribute**](#-contributing)
 
-## Try it (about 5 minutes)
+</div>
 
-You need Node.js 20+ and a Slack workspace where you can install apps.
+---
 
-### 1. Create the Slack app
+## 🎮 What it does
+
+When a ticket lands on you, Crew DMs you an objective card from whoever assigned it.
+Hit **Done** and the card turns into a +♥ reward, right there in the same message.
+
+<table>
+  <tr>
+    <th>1. A job lands in your DMs</th>
+    <th>2. Hit Done, collect the +♥</th>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/slack-job.png" alt="The job card in Slack, with Done, Snooze and Open ticket buttons" width="420"></td>
+    <td><img src="docs/assets/done-loop.gif" alt="The card animating: hearts float up, a DONE badge pops in, and +150 rep counts up" width="420"></td>
+  </tr>
+</table>
+
+### Who's asking?
+
+The card is always "from" a real person, with their real Slack profile photo.
+
+| Situation | The card says |
+|---|---|
+| A teammate assigned it | **+♥ Priya will appreciate this** |
+| You assigned it to yourself | **+♥ Future you will appreciate this** (and later: *"Thanks, past you."*) |
+| Nobody, or an automation | **+♥ The crew will appreciate this** |
+| It's overdue | **+♥ Priya will *really* appreciate this** |
+
+<table>
+  <tr>
+    <td><img src="docs/assets/card-self.png" alt="SHIP THE PRICING PAGE. Future you will appreciate this." width="270"></td>
+    <td><img src="docs/assets/card-crew.png" alt="ROTATE THE API KEYS. The crew will appreciate this." width="270"></td>
+    <td><img src="docs/assets/card-long.png" alt="MIGRATE BILLING WEBHOOKS TO V2. Marcus will appreciate this." width="270"></td>
+  </tr>
+</table>
+
+## ✨ Features
+
+- 🗺️ **Every ticket gets its own neighbourhood.** Each card sits on an original city map, drawn in code and seeded by the ticket key.
+- 🧑‍🤝‍🧑 **Real faces.** Senders show up with their Slack profile photo. Demo people get hand-made illustrations.
+- 💖 **The +♥ moment.** Done swaps the card for an animation (floating hearts, a DONE badge, rep counting up) in the *same* message. **Undo** puts it all back.
+- ⏰ **Snooze** sends the card back to you later.
+- 🔒 **Nothing to host publicly.** Slack connects over Socket Mode, images are uploaded to Slack privately, and Jira will be polled. No public URL, no webhooks, no accounts.
+- 🆓 **Free forever.** MIT licensed, no hosted service. Your team runs its own copy with its own keys.
+- 🤖 **AI objective titles** *(coming)* from any provider you like: Anthropic, OpenAI, Gemini, or any OpenAI-compatible endpoint. Or none.
+
+## 🚀 Try it in 5 minutes
+
+You need **Node.js 20+** and a Slack workspace where you can install apps. A free workspace works fine.
+
+**1. Create the Slack app**
 
 1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → **From a manifest**.
-2. Pick your workspace, then paste the contents of [`slack-manifest.yml`](slack-manifest.yml) (YAML tab) and create the app.
-3. **Basic Information → App-Level Tokens → Generate Token and Scopes**: add the `connections:write` scope, generate, and copy the `xapp-…` token.
-4. **Install App → Install to Workspace**, approve, and copy the **Bot User OAuth Token** (`xoxb-…`).
+2. Pick your workspace and paste [`slack-manifest.yml`](slack-manifest.yml) (YAML tab).
+3. **Basic Information → App-Level Tokens → Generate Token and Scopes**: add `connections:write` and copy the `xapp-…` token.
+4. **Install App → Install to Workspace**, then copy the **Bot User OAuth Token** (`xoxb-…`).
 
-If your workspace requires admin approval for new apps, ask your Slack admin to approve Crew.
-
-### 2. Configure
+**2. Configure and run**
 
 ```bash
-cp .env.example .env
-```
-
-Open `.env` and paste in the two tokens.
-
-### 3. Run
-
-```bash
+git clone https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6.git crew
+cd crew
+cp .env.example .env      # paste your two tokens in here
 npm install
 npm run dev
 ```
 
-You should see `Crew is running in <your workspace>`. In Slack, open **Crew** from the sidebar (or
-search for it) and use the buttons on its Home tab, or type `/crew demo` anywhere. Then click **Done**
-on the card.
+**3. Play**
 
-## Previewing the cards without Slack
+In Slack, open **Crew** from the sidebar and press a button on its **Home** tab, or type `/crew demo` anywhere
+(`/crew demo self`, `crew`, `overdue` and `long` show the other cards). Then hit **Done**. 💖
 
-```bash
-npm run preview
+> **No Slack handy?** `npm run preview` renders every card and the +♥ animation into `preview/`.
+
+## 🧠 How it works
+
+```mermaid
+flowchart LR
+    T["🎫 Ticket assigned<br/>(Jira, soon)"] --> C["🤖 Crew<br/>on your machine"]
+    C -- "render card<br/>Satori + resvg" --> C
+    C -- "DM over Socket Mode" --> S["💬 Slack"]
+    S -- "you hit Done" --> C
+    C -- "+♥ animation<br/>same message" --> S
 ```
 
-Writes sample cards and the +♥ animation to `preview/`. Add `PREVIEW_FRAMES=3,8,14` to also export
-single animation frames.
+- **Cards are drawn locally.** [Satori](https://github.com/vercel/satori) lays out the card, [resvg](https://github.com/yisibl/resvg-js) turns it into pixels, and [gifenc](https://github.com/mattdesl/gifenc) makes the +♥ GIF. Only changed pixels are stored per frame, so the animation stays around 100 KB.
+- **Slack never has to reach you.** Socket Mode is an outbound WebSocket, and images are uploaded privately and attached to the message.
+- **The details** (why the GIF is attached rather than put in an image block, sender rules, the connector interface) are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## How it runs
+## 🗺️ Roadmap
 
-- **No public URL needed.** Slack connects over Socket Mode (an outbound WebSocket), and card images
-  are uploaded to Slack privately instead of being served from your machine.
-- **Cards are rendered locally** with [Satori](https://github.com/vercel/satori) and
-  [resvg](https://github.com/yisibl/resvg-js). Fonts are Anton and Inter (SIL Open Font License).
+- [x] Card renderer with map backdrops, real photos and illustrated avatars
+- [x] Slack: demo jobs, Done / Undo / Snooze, +♥ animation in the same message
+- [ ] **Jira connector**: polling, sender rules, Done moves the ticket
+- [ ] **AI objective titles** with any provider, plus a plain fallback
+- [ ] Docker image and one-click deploys
+- [ ] More connectors: Linear, Asana, GitHub Issues, Trello…
+- [ ] Game layer: levels, streaks, an opt-in weekly leaderboard
+- [ ] Verified on Slack's mobile apps
 
-## License
+## 🤝 Contributing
 
-MIT
+**Your team will appreciate this.** Contributions of every size are welcome: code, art, docs, or just trying it
+in your workspace and telling us what broke.
+
+| Open job | Good first? |
+|---|---|
+| Check the cards and animation on Slack for iOS and Android | ✅ |
+| Add a new map palette (night city, snow, desert…) | ✅ |
+| Draw another illustrated demo avatar | ✅ |
+| Build the Jira connector | |
+| Add a Linear / Asana / GitHub Issues connector | |
+
+Start with [**CONTRIBUTING.md**](CONTRIBUTING.md). It covers setup, a tour of the code, and how to add a connector.
+Please also read the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues privately ([SECURITY.md](SECURITY.md)).
+
+## 🙋 FAQ
+
+**Does it cost anything?** No. You create your own Slack app and run Crew yourself. AI titles are optional and use your own key.
+
+**Where does my data go?** Nowhere new. Crew runs wherever you run it and talks only to Slack (and, soon, your Jira and your AI provider).
+
+**Is this an official game thing?** No. It's an unofficial, fan-made project inspired by the viral
+"<em>Lucia will appreciate this</em>" objective-card meme. It isn't affiliated with or endorsed by Rockstar Games or
+Take-Two Interactive. All artwork, maps, avatars and fonts here are original or open-license; no game assets are used.
+
+## 📄 License
+
+[MIT](LICENSE). Fonts: [Anton](https://fonts.google.com/specimen/Anton) and [Inter](https://rsms.me/inter/), both under the SIL Open Font License.
+
+<div align="center">
+<br>
+<sub>Made with +♥ by the crew. Star the repo and <em>the crew will appreciate this.</em> ⭐</sub>
+</div>

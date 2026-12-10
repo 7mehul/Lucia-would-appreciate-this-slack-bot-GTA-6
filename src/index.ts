@@ -14,6 +14,8 @@ import {
 } from "./slack/blocks.js";
 import { uploadImage, waitForPreview, withFileRetry, type SlackClient } from "./slack/files.js";
 import { homeView } from "./slack/home.js";
+import { randomTeammate, slackPerson, withPhoto } from "./slack/people.js";
+import type { Sender } from "./render/model.js";
 
 const config = loadConfig();
 const jiraBase = config.JIRA_BASE_URL ?? "https://example.atlassian.net";
@@ -35,11 +37,27 @@ function describe(err: unknown): string {
 
 // ---------- Sending a job ----------
 
+/**
+ * Who a demo job is "from". Real people where possible, so cards show real profile photos:
+ * - "self": Future you, with your own photo.
+ * - "crew": the whole team (illustration).
+ * - anything else: a random teammate from the workspace, or Priya/Marcus if you're alone.
+ */
+async function demoSender(client: SlackClient, userId: string, scenario: string, fallback: Sender): Promise<Sender> {
+  if (scenario === "self") return { ...fallback, slackUserId: userId };
+  if (scenario === "crew") return fallback;
+  const mate = await randomTeammate(client, userId);
+  const person = mate ? await slackPerson(client, mate) : undefined;
+  return mate && person ? { name: person.firstName, slackUserId: mate } : fallback;
+}
+
 /** Sends a demo job to the user's DM with the app and returns that DM's channel ID. */
 async function sendDemoJob(client: SlackClient, userId: string, scenario: string): Promise<string | undefined> {
-  const job = demoJobs[scenario] ?? demoJobs.assigned!;
+  const base = demoJobs[scenario] ?? demoJobs.assigned!;
+  const job = { ...base, sender: await demoSender(client, userId, scenario, base.sender) };
   const key = job.meta.split(" · ")[0] ?? "DEMO-1";
-  const cardFileId = await uploadImage(client, await renderJobCardPng(job), "job.png", cardAltText(job));
+  const png = await renderJobCardPng(await withPhoto(client, job));
+  const cardFileId = await uploadImage(client, png, "job.png", cardAltText(job));
   const state: JobState = { job, url: `${jiraBase}/browse/${key}`, cardFileId, demo: true };
   // Posting to a user ID lands in that person's DM with the app.
   const res = await withFileRetry(() =>
@@ -83,7 +101,7 @@ app.action("job_done", async ({ ack, body, client, logger }) => {
     const thanks = `${done.sender.name} ${done.thanks}`;
     const alt = `Done: ${state.job.objective}. ${thanks} +${done.rep} rep.`;
     // Slack shows attached GIFs at up to 480px wide, so 1x is plenty (and half the file size of 2x).
-    const gif = await renderDoneGif(done, 1);
+    const gif = await renderDoneGif(await withPhoto(client, done), { scale: 1 });
     gifFileId = await uploadImage(client, gif, "done.gif", alt, `+♥ ${state.job.objective}`);
     await waitForPreview();
 

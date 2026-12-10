@@ -1,0 +1,33 @@
+name: 🐛 Something broke
+description: A card looks wrong, a button doesn't work, or the bot crashed.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste tokens or keys** (`xoxb-…`, `xapp-…`, API keys) into an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Type `/crew demo`
+        2. Click Done
+        3. …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Terminal output (with any tokens removed) or a screenshot of the Slack message.
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Node 22, macOS, Slack desktop / web / iOS / Android"

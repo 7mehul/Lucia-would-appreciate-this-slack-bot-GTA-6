@@ -1,0 +1,22 @@
+name: 🧩 Connector for another tool
+description: Hook Crew up to Linear, Asana, GitHub Issues, Trello, or anything else with tickets.
+labels: ["connector"]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Which tool?
+      placeholder: "Linear"
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: How would Crew find assignments?
+      description: The API for listing assigned tasks, who assigned them, and marking them done. Links help a lot.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Want to build it?
+      options:
+        - label: I'd like to build this connector

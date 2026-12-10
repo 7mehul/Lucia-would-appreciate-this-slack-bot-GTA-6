@@ -4,42 +4,121 @@ import satori from "satori";
 import { DONE_FRAMES, DONE_FRAME_MS, doneFrame, jobCard } from "./card.js";
 import { fonts } from "./fonts.js";
 import type { El } from "./h.js";
+import { mapLayer, waypoint } from "./map.js";
 import type { DoneCard, JobCard } from "./model.js";
-import { CARD_HEIGHT, CARD_WIDTH, SCALE } from "./theme.js";
+import { CANVAS_HEIGHT, CANVAS_WIDTH, CARD_HEIGHT, CARD_WIDTH, PANEL_X, PANEL_Y, SCALE } from "./theme.js";
 
-async function toSvg(el: El): Promise<string> {
+/** The card panel on its own, laid out by Satori. */
+async function panelSvg(el: El): Promise<string> {
   return satori(el as never, { width: CARD_WIDTH, height: CARD_HEIGHT, fonts: fonts() });
+}
+
+/** Each ticket gets its own neighbourhood: the map is seeded by the ticket key. */
+function backdrop(m: JobCard): string {
+  const seed = m.meta.split(" · ")[0] || m.objective;
+  return mapLayer(seed, CANVAS_WIDTH, CANVAS_HEIGHT);
+}
+
+const svgOpen = `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_WIDTH}" height="${CANVAS_HEIGHT}" viewBox="0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}">`;
+
+/** What stays still: the map and the panel's soft shadow. */
+function backLayer(map: string): string {
+  return (
+    map +
+    `<defs><filter id="crew-shadow" x="-10%" y="-20%" width="120%" height="150%"><feGaussianBlur stdDeviation="9"/></filter></defs>` +
+    `<rect x="${PANEL_X}" y="${PANEL_Y + 8}" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="rgba(45, 25, 5, 0.45)" filter="url(#crew-shadow)"/>`
+  );
+}
+
+/** What changes: the panel, with the waypoint pin on top. */
+function frontLayer(panel: string): string {
+  return panel.replace("<svg ", `<svg x="${PANEL_X}" y="${PANEL_Y}" `) + waypoint(CANVAS_WIDTH - 66, PANEL_Y + 6);
+}
+
+function compose(map: string, panel: string): string {
+  return `${svgOpen}${backLayer(map)}${frontLayer(panel)}</svg>`;
 }
 
 function rasterize(svg: string, scale: number) {
   return new Resvg(svg, { fitTo: { mode: "zoom", value: scale } }).render();
 }
 
-export async function renderJobCardPng(m: JobCard): Promise<Buffer> {
-  return rasterize(await toSvg(jobCard(m)), SCALE).asPng();
+export async function renderJobCardPng(m: JobCard, scale = SCALE): Promise<Buffer> {
+  return rasterize(compose(backdrop(m), await panelSvg(jobCard(m))), scale).asPng();
 }
 
 /** The final, resting frame of the completion animation as a PNG. */
 export async function renderDoneCardPng(m: DoneCard): Promise<Buffer> {
-  return rasterize(await toSvg(doneFrame(m, DONE_FRAMES - 1)), SCALE).asPng();
+  return renderDoneFramePng(m, DONE_FRAMES - 1);
 }
 
 /** One frame of the completion animation as a PNG (for previews and debugging). */
 export async function renderDoneFramePng(m: DoneCard, f: number): Promise<Buffer> {
-  return rasterize(await toSvg(doneFrame(m, f)), SCALE).asPng();
+  return rasterize(compose(backdrop(m), await panelSvg(doneFrame(m, f))), SCALE).asPng();
 }
 
-/** The +♥ completion animation. Plays once and stays on the final frame. */
-export async function renderDoneGif(m: DoneCard, scale = SCALE): Promise<Buffer> {
+/**
+ * The +♥ completion animation. In Slack it plays once and stays on the final frame.
+ * With `loop` (for the README and demos) it starts on the job card, plays, holds, and repeats.
+ *
+ * The map never moves, so after the first frame each frame only stores the pixels that
+ * changed (the rest are transparent and show the previous frame). One shared palette keeps
+ * colours stable between frames. That keeps the GIF about as small as it was without the map.
+ */
+export async function renderDoneGif(m: DoneCard, opts: { scale?: number; loop?: boolean } = {}): Promise<Buffer> {
   const { GIFEncoder, quantize, applyPalette } = gifenc;
-  const encoder = GIFEncoder();
+  const scale = opts.scale ?? SCALE;
+  const steps: Array<{ panel: El; delay: number }> = [];
+  if (opts.loop) steps.push({ panel: jobCard(m), delay: 1400 });
   for (let f = 0; f < DONE_FRAMES; f++) {
-    const img = rasterize(await toSvg(doneFrame(m, f)), scale);
-    const rgba = new Uint8Array(img.pixels.buffer, img.pixels.byteOffset, img.pixels.byteLength);
-    const palette = quantize(rgba, 256);
-    const index = applyPalette(rgba, palette);
-    encoder.writeFrame(index, img.width, img.height, { palette, delay: DONE_FRAME_MS, repeat: -1 });
+    const last = f === DONE_FRAMES - 1;
+    steps.push({ panel: doneFrame(m, f), delay: opts.loop && last ? 2600 : DONE_FRAME_MS });
   }
+
+  // Draw the map once, then lay each frame's panel over it. resvg's pixels are premultiplied,
+  // so "over" is just front + back * (1 - front alpha).
+  const back = rasterize(`${svgOpen}${backLayer(backdrop(m))}</svg>`, scale);
+  const { width, height } = back;
+  const backPx = back.pixels;
+  const frames: Uint8Array[] = [];
+  for (const step of steps) {
+    const front = rasterize(`${svgOpen}${frontLayer(await panelSvg(step.panel))}</svg>`, scale).pixels;
+    const out = new Uint8Array(backPx.length);
+    for (let i = 0; i < out.length; i += 4) {
+      const keep = 255 - front[i + 3]!;
+      out[i] = front[i]! + ((backPx[i]! * keep + 127) / 255) | 0;
+      out[i + 1] = front[i + 1]! + ((backPx[i + 1]! * keep + 127) / 255) | 0;
+      out[i + 2] = front[i + 2]! + ((backPx[i + 2]! * keep + 127) / 255) | 0;
+      out[i + 3] = 255;
+    }
+    frames.push(out);
+  }
+
+  // Build the palette from a few frames that between them hold every colour, and keep the
+  // last slot free to mean "transparent".
+  const n = frames.length;
+  const picks = [0, Math.floor(n / 3), Math.floor(n / 2), n - 1];
+  const sample = new Uint8Array(picks.length * frames[0]!.length);
+  picks.forEach((f, i) => sample.set(frames[f]!, i * frames[0]!.length));
+  const palette = quantize(sample, 255);
+  const transparentIndex = palette.length;
+  palette.push([255, 0, 255]);
+
+  const encoder = GIFEncoder();
+  let previous: Uint8Array | undefined;
+  frames.forEach((rgba, i) => {
+    const delay = steps[i]!.delay;
+    const index = applyPalette(rgba, palette);
+    if (!previous) {
+      encoder.writeFrame(index, width, height, { palette, delay, repeat: opts.loop ? 0 : -1 });
+    } else {
+      const delta = index.slice();
+      for (let p = 0; p < delta.length; p++) if (delta[p] === previous[p]) delta[p] = transparentIndex;
+      // dispose 1 = keep the previous frame underneath.
+      encoder.writeFrame(delta, width, height, { delay, transparent: true, transparentIndex, dispose: 1 });
+    }
+    previous = index;
+  });
   encoder.finish();
   return Buffer.from(encoder.bytes());
 }

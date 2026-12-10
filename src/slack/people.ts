@@ -1,0 +1,92 @@
+import type { Sender } from "../render/model.js";
+import type { SlackClient } from "./files.js";
+
+/**
+ * Real people on the cards: Slack names and profile photos.
+ *
+ * Photos are downloaded and turned into data URIs just before rendering, and cached in
+ * memory. They're never stored in messages or button values (Slack caps those at 2,000
+ * characters).
+ */
+
+interface Person {
+  firstName: string;
+  photoUrl?: string;
+}
+
+const TEN_MINUTES = 10 * 60_000;
+const people = new Map<string, { at: number; person: Promise<Person | undefined> }>();
+const photos = new Map<string, Promise<string | undefined>>();
+
+/** First name and photo for a Slack user, cached for ten minutes. */
+export function slackPerson(client: SlackClient, userId: string): Promise<Person | undefined> {
+  const hit = people.get(userId);
+  if (hit && Date.now() - hit.at < TEN_MINUTES) return hit.person;
+  const person = client.users
+    .info({ user: userId })
+    .then((res) => {
+      const u = res.user;
+      if (!u) return undefined;
+      const p = u.profile ?? {};
+      const full = p.real_name || u.real_name || p.display_name || u.name || "A teammate";
+      return {
+        firstName: p.first_name || full.split(/\s+/)[0] || full,
+        photoUrl: p.image_192 || p.image_72,
+      };
+    })
+    .catch(() => undefined);
+  people.set(userId, { at: Date.now(), person });
+  return person;
+}
+
+/** Downloads a photo as a PNG/JPEG data URI. Slack's avatar URLs are public. */
+function photoDataUri(url: string): Promise<string | undefined> {
+  let photo = photos.get(url);
+  if (!photo) {
+    photo = (async () => {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+        const type = res.headers.get("content-type")?.split(";")[0] ?? "";
+        // The renderer reads PNG and JPEG.
+        if (!res.ok || !/^image\/(png|jpe?g)$/.test(type)) return undefined;
+        return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`;
+      } catch {
+        return undefined;
+      }
+    })();
+    if (photos.size > 300) photos.delete(photos.keys().next().value!);
+    photos.set(url, photo);
+  }
+  return photo;
+}
+
+/**
+ * Fills in the sender's profile photo for rendering. Without a photo (no Slack user, or the
+ * download failed) the card falls back to the illustration or initials.
+ */
+export async function withPhoto<T extends { sender: Sender }>(client: SlackClient, card: T): Promise<T> {
+  const id = card.sender.slackUserId;
+  if (!id || card.sender.avatar) return card;
+  const url = (await slackPerson(client, id))?.photoUrl;
+  const avatar = url ? await photoDataUri(url) : undefined;
+  return avatar ? { ...card, sender: { ...card.sender, avatar } } : card;
+}
+
+let roster: { at: number; ids: Promise<string[]> } | undefined;
+
+/** A random real teammate (not a bot, not `exceptUserId`), for demo jobs. */
+export async function randomTeammate(client: SlackClient, exceptUserId: string): Promise<string | undefined> {
+  if (!roster || Date.now() - roster.at > TEN_MINUTES) {
+    const ids = client.users
+      .list({ limit: 200 })
+      .then((res) =>
+        (res.members ?? [])
+          .filter((m) => m.id && !m.deleted && !m.is_bot && !m.is_app_user && m.id !== "USLACKBOT")
+          .map((m) => m.id!),
+      )
+      .catch(() => [] as string[]);
+    roster = { at: Date.now(), ids };
+  }
+  const others = (await roster.ids).filter((id) => id !== exceptUserId);
+  return others[Math.floor(Math.random() * others.length)];
+}

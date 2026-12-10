@@ -2,8 +2,23 @@
   "name": "crew",
   "version": "0.1.0",
   "private": true,
-  "description": "Your Jira tickets, delivered like a job from the crew. A self-hosted Slack bot.",
+  "description": "A free, self-hosted Slack bot that delivers your tickets as game-style job cards, and pays you in +♥ when you finish them.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6.git"
+  },
+  "homepage": "https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6#readme",
+  "bugs": "https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues",
+  "keywords": [
+    "slack",
+    "slack-bot",
+    "jira",
+    "gamification",
+    "productivity",
+    "self-hosted",
+    "satori"
+  ],
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -13,7 +28,8 @@
     "start": "node dist/index.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "preview": "tsx scripts/preview.ts"
+    "preview": "tsx scripts/preview.ts",
+    "assets": "tsx scripts/readme-assets.ts"
   },
   "dependencies": {
     "@fontsource/anton": "^5.3.1",

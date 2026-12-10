@@ -1,0 +1,29 @@
+name: 💡 New job (feature idea)
+description: An idea that would make Crew better.
+labels: ["enhancement"]
+body:
+  - type: input
+    id: objective
+    attributes:
+      label: The objective
+      description: Write it like a job card, if you like. 2 to 5 words.
+      placeholder: "ADD A NIGHT-CITY MAP"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Who will appreciate this, and why?
+      description: The problem it solves or the fun it adds.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: Ideas for how it could work
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Want to build it?
+      options:
+        - label: I'd like to work on this myself

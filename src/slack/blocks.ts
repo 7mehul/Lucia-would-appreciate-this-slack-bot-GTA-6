@@ -20,6 +20,12 @@ export interface JobState {
   gifFileId?: string;
 }
 
+/** The state as a button value. Photos are fetched at render time, never stored here. */
+function stateValue(state: JobState): string {
+  const { avatar: _photo, ...sender } = state.job.sender;
+  return JSON.stringify({ ...state, job: { ...state.job, sender } });
+}
+
 let counter = 0;
 /** Slack wants a new block_id on image blocks each time a message is updated. */
 function freshId(prefix: string): string {
@@ -59,7 +65,7 @@ export function slackTime(date: Date): string {
 }
 
 export function jobBlocks(state: JobState): KnownBlock[] {
-  const value = JSON.stringify(state);
+  const value = stateValue(state);
   return [
     cardImage(state),
     {
@@ -92,7 +98,7 @@ export function doneBlocks(state: JobState, thanks: string, at: Date): KnownBloc
       type: "section",
       block_id: freshId("done"),
       text: { type: "mrkdwn", text: `:white_check_mark: *${state.job.objective}* is done. ${sentence}` },
-      accessory: { type: "button", action_id: "job_undo", text: plain("Undo"), value: JSON.stringify(state) },
+      accessory: { type: "button", action_id: "job_undo", text: plain("Undo"), value: stateValue(state) },
     },
     note(`Marked done at ${slackTime(at)}${state.demo ? " (demo)" : ""}`),
   ];

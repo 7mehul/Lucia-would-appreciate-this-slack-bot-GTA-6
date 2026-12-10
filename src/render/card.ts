@@ -1,5 +1,6 @@
 import { box, h, type El, type Style } from "./h.js";
 import type { DoneCard, JobCard, Sender } from "./model.js";
+import { personaSvg } from "./personas.js";
 import { CARD_HEIGHT, CARD_WIDTH, theme } from "./theme.js";
 
 // Our own heart shape (24x24 viewBox).
@@ -24,17 +25,22 @@ function colorFor(name: string): string {
   return theme.avatarColors[hash % theme.avatarColors.length] ?? theme.avatarColors[0];
 }
 
+/** A rounded-square portrait with an amber frame: photo, illustration, or initials. */
 function avatar(s: Sender, size: number): El {
   const ring: Style = {
     width: size,
     height: size,
     flexShrink: 0,
     boxSizing: "border-box",
-    borderRadius: "50%",
+    borderRadius: 16,
     border: `3px solid ${theme.amber}`,
+    overflow: "hidden",
   };
   if (s.avatar) {
     return h("img", { src: s.avatar, width: size, height: size, style: { ...ring, objectFit: "cover" } });
+  }
+  if (s.persona) {
+    return box({ ...ring, background: theme.amber }, personaSvg(s.persona, size - 6));
   }
   return box(
     {
@@ -88,7 +94,7 @@ function frame(...children: El[]): El {
       flexDirection: "column",
       justifyContent: "center",
       padding: "28px 36px 28px 52px",
-      background: theme.bg,
+      background: theme.panel,
       color: theme.text,
       fontFamily: "Inter",
     },
@@ -100,7 +106,7 @@ function titleRow(m: JobCard, titleColor: string, extra?: El): El {
   const title = m.objective.toUpperCase();
   return box(
     { alignItems: "center" },
-    avatar(m.sender, 68),
+    avatar(m.sender, 76),
     h(
       "div",
       {

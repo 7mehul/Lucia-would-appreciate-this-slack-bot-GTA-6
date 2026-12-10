@@ -4,8 +4,8 @@ type KnownBlock = types.KnownBlock;
 type View = types.View;
 
 const scenarios: Array<[key: string, label: string]> = [
-  ["assigned", "Teammate assigned it"],
-  ["self", "Self-assigned"],
+  ["assigned", "From a teammate"],
+  ["self", "From future you"],
   ["crew", "No assigner"],
   ["overdue", "Overdue"],
   ["long", "Long title"],
@@ -33,7 +33,15 @@ export function homeView(): View {
         value: key,
       })),
     },
-    { type: "context", elements: [{ type: "mrkdwn", text: "You can also type `/crew demo` anywhere." }] },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: "Demo jobs come from a random teammate, with their real Slack photo (or Priya, if it's just you here). You can also type `/crew demo` anywhere.",
+        },
+      ],
+    },
   ];
   return { type: "home", blocks };
 }

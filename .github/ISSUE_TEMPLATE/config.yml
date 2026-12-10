@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 Questions and ideas
+    url: https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/discussions
+    about: Ask for help with setup, or chat about ideas before opening an issue.
+  - name: 🔒 Report a security problem
+    url: https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.

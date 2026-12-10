@@ -1,9 +1,15 @@
+import type { PersonaKey } from "./personas.js";
+
 export interface Sender {
   /** Shown on the card, e.g. "Priya", "Future you", "The crew". */
   name: string;
-  /** Avatar as a data URI (fetched from Jira). Falls back to initials. */
+  /** Profile photo as a PNG/JPEG data URI. Filled in just before rendering, never stored. */
   avatar?: string;
-  /** Override the initials shown when there's no avatar. */
+  /** Slack user whose profile photo to use (fetched and cached at render time). */
+  slackUserId?: string;
+  /** Illustrated avatar for made-up demo people. Used when there's no photo. */
+  persona?: PersonaKey;
+  /** Override the initials shown when there's no photo or persona. */
   initials?: string;
 }
 
