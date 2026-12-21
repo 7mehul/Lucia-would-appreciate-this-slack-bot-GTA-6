@@ -19,6 +19,12 @@ The first release you can run for a team.
 
 - Crew now needs **Node.js 22 or newer**. Node 20 reached end of life in April 2026.
 
+### Fixed
+
+- **Jira:** Done now works on workflows whose Done transition requires a Resolution (Crew fills it in), and names
+  any other required field instead of failing with a raw HTTP 400.
+- Clearer errors for expired tokens (HTTP 401) and rate limits (HTTP 429).
+
 ## 0.1.0 - 2026-12-10 (untagged)
 
 ### Added
