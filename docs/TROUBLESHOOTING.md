@@ -56,10 +56,22 @@ See [Run one copy per Slack app](DEPLOY.md).
    that account access to the projects or teams you care about.
 7. **Just impatient?** Crew checks every `POLL_SECONDS` (60 by default). `/crew sync` checks right away.
 
+**It worked for months, then stopped (HTTP 401)**
+The ticket tool's token expired or was revoked. Atlassian API tokens always have an expiry date. Make a new token,
+put it in `.env` and restart.
+
+**HTTP 429 in the log**
+The ticket tool is rate-limiting Crew. Syncs back off and retry by themselves. If it keeps happening on a busy site,
+raise `POLL_SECONDS`, or narrow what Crew watches with `JIRA_JQL` or `LINEAR_TEAMS`.
+
 ## Done doesn't close the ticket
 
 - **Jira: "There's no way to move … to …"** Your workflow doesn't allow that move from the ticket's current status.
   Set `JIRA_DONE_STATUS` to a status your workflow can reach, or add a transition in Jira.
+- **Jira: "Jira needs … to move …"** The Done transition has a screen with a required field that Crew can't fill in
+  (Crew fills in Resolution by itself). Finish that ticket in Jira, or make the field optional on that screen.
+- **Jira: HTTP 401 with a token that should work** You may have made a *scoped* API token. Crew needs a classic one
+  (**Create API token**, without scopes); see the [connector guide](CONNECTORS.md#jira).
 - **Permissions.** The Crew account must be allowed to edit and transition the ticket.
 - The card says what went wrong and keeps its buttons. The ticket is left as it was, so click **Done** again once
   it's fixed.

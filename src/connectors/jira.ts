@@ -32,6 +32,8 @@ interface Transition {
   id: string;
   name: string;
   to: { id: string; name: string; statusCategory?: { key?: string } };
+  /** The transition screen's fields (asked for with expand=transitions.fields). */
+  fields?: Record<string, { required?: boolean; hasDefaultValue?: boolean; name?: string; allowedValues?: Array<{ id?: string; name?: string }> }>;
 }
 
 const FIELDS = ["summary", "description", "status", "resolution", "assignee", "duedate", "priority", "project", "updated"];
@@ -64,12 +66,13 @@ export default defineConnector({
       });
 
     const transitions = async (key: string) =>
-      (await api<{ transitions: Transition[] }>(`/issue/${encodeURIComponent(key)}/transitions`, "list transitions")).transitions;
+      (await api<{ transitions: Transition[] }>(`/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`, "list transitions"))
+        .transitions;
 
-    const transition = (key: string, id: string) =>
+    const transition = (key: string, t: Transition) =>
       api<void>(`/issue/${encodeURIComponent(key)}/transitions`, "change status", {
         method: "POST",
-        body: JSON.stringify({ transition: { id } }),
+        body: JSON.stringify({ transition: { id: t.id }, ...screenFields(key, t) }),
       });
 
     return {
@@ -139,7 +142,7 @@ export default defineConnector({
               : `There's no "done" status ${task.key} can move to from "${current.fields.status.name}". Set JIRA_DONE_STATUS, or check the workflow.`,
           );
         }
-        await transition(task.key, pick.id);
+        await transition(task.key, pick);
         return JSON.stringify({ id: current.fields.status.id, name: current.fields.status.name });
       },
 
@@ -152,7 +155,7 @@ export default defineConnector({
           options.find((t) => t.to.statusCategory?.key === "indeterminate") ||
           options.find((t) => t.to.statusCategory?.key === "new");
         if (!back) throw new ConnectorError(`Jira's workflow doesn't allow reopening ${task.key} from here. Reopen it in Jira.`);
-        await transition(task.key, back.id);
+        await transition(task.key, back);
       },
 
       async searchPeople(query) {
@@ -162,6 +165,30 @@ export default defineConnector({
     };
   },
 });
+
+/**
+ * Many workflows put a screen on their Done transition that requires a Resolution. Crew fills that in
+ * (preferring "Done"/"Fixed", never "Won't Do"); any other required field it can't guess is explained.
+ */
+export function screenFields(key: string, t: Transition): { fields?: Record<string, unknown> } {
+  const fields: Record<string, unknown> = {};
+  const missing: string[] = [];
+  for (const [id, meta] of Object.entries(t.fields ?? {})) {
+    if (!meta.required || meta.hasDefaultValue) continue;
+    const values = meta.allowedValues ?? [];
+    if (id === "resolution" && values.length) {
+      const ok = values.filter((v) => !CANCELED.test(v.name ?? ""));
+      const v = ok.find((x) => DONE_NAMES.test(x.name ?? "") || /^fixed$/i.test(x.name ?? "")) ?? ok[0] ?? values[0]!;
+      fields.resolution = v.id ? { id: v.id } : { name: v.name };
+    } else {
+      missing.push(meta.name ?? id);
+    }
+  }
+  if (missing.length) {
+    throw new ConnectorError(`Jira needs ${missing.join(", ")} to move ${key} to "${t.to.name}", so finish this one in Jira.`);
+  }
+  return Object.keys(fields).length ? { fields } : {};
+}
 
 /** Prefers a transition called Done (or similar) into the Done category, never "Won't do". */
 export function pickDone(options: Transition[]): Transition | undefined {

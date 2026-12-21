@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createConnector } from "../../src/connectors/index.js";
-import jira from "../../src/connectors/jira.js";
+import jira, { screenFields } from "../../src/connectors/jira.js";
 import type { Connector } from "../../src/connectors/kit.js";
 import { connectorContract } from "./contract.js";
 import { ctxWith, fakeFetch } from "../helpers.js";
@@ -10,13 +10,13 @@ import { ctxWith, fakeFetch } from "../helpers.js";
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../fixtures/jira/${name}.json`, import.meta.url), "utf8"));
 const env = { JIRA_BASE_URL: "https://acme.atlassian.net/", JIRA_EMAIL: "crew@acme.com", JIRA_API_TOKEN: "test-token" };
 
-function make(extraEnv: Record<string, string> = {}) {
+function make(extraEnv: Record<string, string> = {}, transitionsJson?: unknown) {
   const f = fakeFetch([
     { match: (u) => u.endsWith("/rest/api/3/myself"), json: { accountId: "acc-crew", displayName: "Crew Bot" } },
     { match: (u, i) => u.endsWith("/rest/api/3/search/jql") && i.method === "POST", json: fixture("search") },
     { match: (u) => u.includes("/issue/ENG-142/changelog"), json: fixture("changelog") },
     { match: (u, i) => u.endsWith("/issue/ENG-142/transitions") && i.method === "POST", status: 204 },
-    { match: (u) => u.endsWith("/issue/ENG-142/transitions"), json: fixture("transitions") },
+    { match: (u) => u.endsWith("/issue/ENG-142/transitions?expand=transitions.fields"), json: transitionsJson ?? fixture("transitions") },
     { match: (u) => u.endsWith("/issue/ENG-142?fields=status"), json: { fields: { status: { id: "3", name: "In Progress" } } } },
   ]);
   const { connector, problems } = createConnector(jira, { ...env, ...extraEnv }, ctxWith(f.fetch));
@@ -84,4 +84,35 @@ test("jira: JIRA_DONE_STATUS picks a specific status", async () => {
   const [t] = await c.fetchAssigned({});
   await c.markDone(t!);
   assert.deepEqual(calls.filter((x) => x.method === "POST" && x.url.includes("/transitions")).at(-1)!.body, { transition: { id: "31" } });
+});
+
+test("jira: Done fills in a required Resolution on the transition screen", async () => {
+  const withScreen = {
+    transitions: [
+      {
+        id: "41", name: "Done", to: { id: "10001", name: "Done", statusCategory: { key: "done" } },
+        fields: {
+          resolution: {
+            required: true, name: "Resolution",
+            allowedValues: [{ id: "10002", name: "Won't Do" }, { id: "10000", name: "Done" }, { id: "10003", name: "Duplicate" }],
+          },
+          comment: { required: false, name: "Comment" },
+        },
+      },
+    ],
+  };
+  const { c, calls } = make({}, withScreen);
+  const [t] = await c.fetchAssigned({});
+  await c.markDone(t!);
+  const post = calls.filter((x) => x.method === "POST" && x.url.includes("/transitions")).at(-1)!;
+  assert.deepEqual(post.body, { transition: { id: "41" }, fields: { resolution: { id: "10000" } } });
+});
+
+test("jira: a required field Crew can't fill is explained, not guessed", () => {
+  const t = {
+    id: "5", name: "Close", to: { id: "6", name: "Closed" },
+    fields: { customfield_1: { required: true, name: "Root cause" }, assignee: { required: true, hasDefaultValue: true, name: "Assignee" } },
+  };
+  assert.throws(() => screenFields("ENG-1", t), /Jira needs Root cause to move ENG-1 to "Closed"/);
+  assert.deepEqual(screenFields("ENG-1", { id: "1", name: "Done", to: { id: "2", name: "Done" } }), {});
 });

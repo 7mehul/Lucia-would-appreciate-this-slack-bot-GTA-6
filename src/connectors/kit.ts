@@ -156,7 +156,11 @@ export async function requestJson<T>(
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     const hint =
-      res.status === 401 || res.status === 403 ? " Check the credentials and the account's permissions." : "";
+      res.status === 401 || res.status === 403
+        ? " Check the credentials (they may have expired) and the account's permissions."
+        : res.status === 429
+          ? " The tool is rate-limiting Crew; it will try again shortly."
+          : "";
     throw new ConnectorError(`${init.label} failed: HTTP ${res.status}.${hint} ${body.slice(0, 200)}`.trim(), res.status);
   }
   if (res.status === 204) return undefined as T;

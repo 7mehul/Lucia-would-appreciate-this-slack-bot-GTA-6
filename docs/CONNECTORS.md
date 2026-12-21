@@ -25,9 +25,15 @@ You can turn on several at once. Each runs on its own.
 
 ## Jira
 
+For **Jira Cloud** (`yourteam.atlassian.net`). Jira Data Center and Server aren't supported yet; that would be a
+welcome contribution.
+
 1. Use a bot account if you can (any Jira user works). It needs to **browse** the projects, **transition** issues
    (for Done), and **browse users** (for `/crew link`).
 2. Create an API token for it at [id.atlassian.com → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens).
+   Use **Create API token**, not *Create API token with scopes*: scoped tokens only work through a different
+   Atlassian address that Crew doesn't use yet. Atlassian tokens **expire** (you pick 1 to 365 days), so note the date;
+   an expired token shows up as HTTP 401 in Crew's log.
 3. Add to `.env` and restart Crew:
 
 ```bash
@@ -44,15 +50,17 @@ JIRA_DONE_STATUS=Done
   *Duplicate*, *Declined* and the like, the card is closed quietly with no +♥.
 - **Who assigned it:** the person in the issue's history who last gave it to the current assignee, or else whoever
   created it. Jira Automation counts as "The crew".
-- **Done in Slack** moves the issue through a transition into the Done category (never *Won't Do*). **Undo** moves it
-  back to the status it came from.
+- **Done in Slack** moves the issue through a transition into the Done category (never *Won't Do*). If that transition
+  has a screen that requires a **Resolution**, Crew fills it in (*Done* or *Fixed*). If it requires anything else, the
+  card says which field, and you finish that one in Jira. **Undo** moves it back to the status it came from.
 - **Emails:** Jira hides emails for people who set their profile to private. They won't be matched automatically;
   they can type `/crew link their-name` once.
 
 ## Linear
 
 1. Create a personal API key: **Linear → Settings → Security & access → Personal API keys**. Crew acts as whoever
-   owns the key, so a bot user is tidiest.
+   owns the key, so a bot user is tidiest. If you limit what the key can do, it needs to **read** issues and users,
+   and to **write** issues (for Done and Undo). If you limit it to some teams, include every team Crew should watch.
 2. Add to `.env` and restart Crew:
 
 ```bash
