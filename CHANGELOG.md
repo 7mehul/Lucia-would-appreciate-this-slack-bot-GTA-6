@@ -14,6 +14,7 @@ The first release you can run for a team.
   hosting platforms.
 - [Troubleshooting guide](docs/TROUBLESHOOTING.md) for setup, Slack, ticket matching and Docker problems.
 - CI checks on Node.js 22 and 24, and Dependabot for npm, GitHub Actions and the Docker base image.
+- The Home tab shows your rep, level, jobs done and current streak.
 
 ### Changed
 
@@ -29,10 +30,6 @@ The first release you can run for a team.
 - **Rep can't be farmed by reopening.** A ticket that leaves Done in Jira or Linear (reopened, moved to Won't Do,
   or handed to someone else) gives back the rep it earned, so finishing the same ticket again only counts once.
 - Finishing a reopened ticket now says "*Fix the checkout bug* is done", not "*Take another look* is done".
-
-### Added
-
-- The Home tab shows your rep, level, jobs done and current streak.
 
 ## 0.1.0 - 2026-12-10 (untagged)
 
