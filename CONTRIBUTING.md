@@ -2,7 +2,8 @@
 
 **+♥ The crew will appreciate this.** Thanks for wanting to help! Every kind of contribution counts:
 
-- 🐛 **Try it** in your workspace and [open an issue](../../issues/new/choose) when something breaks or feels off.
+- 🐛 **Try it** in your workspace. If you face a bug, feel free to open a pull request and help out! Small fixes
+  don't need an issue first. Can't fix it yourself? [Open an issue](../../issues/new/choose) and tell us what broke.
 - 🎨 **Art:** new map palettes, illustrated avatars, animation ideas.
 - 🧩 **Connectors:** Jira and Linear are in; GitHub Issues, Asana, Trello and friends are waiting. [It's a small job.](docs/CONNECTORS.md#write-your-own)
 - 📝 **Docs:** clearer setup steps, screenshots, translations.

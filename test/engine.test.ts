@@ -131,6 +131,12 @@ test("reopened in the tool: a 'take another look' card", async () => {
   connector.set({ ...connector.tasks.get("t1")!, status: "open" });
   await engine.poll(connector);
   assert.equal(delivery.sent.at(-1)!.objective, "Take another look");
+
+  // Once it's done again, the +♥ names the ticket, not "Take another look".
+  connector.set({ ...connector.tasks.get("t1")!, status: "done" });
+  await engine.poll(connector);
+  assert.equal(delivery.sent.at(-1)!.kind, "celebrate");
+  assert.equal(delivery.sent.at(-1)!.objective, "Fix the checkout bug");
 });
 
 test("overdue: one nudge, and a ticket that's already late doesn't get two cards", async () => {
@@ -160,4 +166,98 @@ test("tasks a connector returns broken are skipped, not crashed on", async () =>
   connector.set(task({ url: "not a url" }), priya);
   await engine.poll(connector);
   assert.deepEqual(delivery.sent, []);
+});
+
+// ---------- Rep can't be farmed by reopening ----------
+
+const statusOf = (connector: ReturnType<typeof setup>["connector"], status: "open" | "done" | "canceled", over = {}) =>
+  connector.set({ ...connector.tasks.get("t1")!, status, ...over });
+
+test("reopened in the tool: the rep is taken back, and finishing again earns it once", async () => {
+  const { connector, delivery, engine, store } = setup();
+  await engine.poll(connector);
+  connector.set(task(), priya);
+  await engine.poll(connector);
+  statusOf(connector, "done");
+  await engine.poll(connector);
+  assert.deepEqual(store.player("SLACK_MEHUL"), { ...store.player("SLACK_MEHUL"), rep: 200, jobsDone: 1 });
+
+  // Done → In Progress → Done → In Progress → Done: still just one ticket's worth.
+  for (let i = 0; i < 2; i++) {
+    statusOf(connector, "open");
+    await engine.poll(connector);
+    assert.equal(store.player("SLACK_MEHUL").rep, 0);
+    assert.equal(store.player("SLACK_MEHUL").jobsDone, 0);
+    statusOf(connector, "done");
+    await engine.poll(connector);
+  }
+  assert.equal(store.player("SLACK_MEHUL").rep, 200);
+  assert.equal(store.player("SLACK_MEHUL").jobsDone, 1);
+  assert.equal(delivery.sent.filter((s) => s.kind === "celebrate").length, 3);
+});
+
+test("Done in Slack, then reopened in the tool: the rep is taken back", async () => {
+  const { connector, engine, store } = setup();
+  await engine.poll(connector);
+  connector.set(task(), priya);
+  await engine.poll(connector);
+  const entry = store.task("fake", "t1")!;
+  const state = { job: entry.job!, url: entry.task.url, cardFileId: entry.card!.cardFileId, demo: false, task: { connector: "fake", id: "t1", tool: "Fake" } };
+  await engine.finishFromSlack(state, entry.card!, "SLACK_MEHUL");
+  await engine.poll(connector);
+  assert.equal(store.player("SLACK_MEHUL").rep, 200);
+
+  statusOf(connector, "open");
+  await engine.poll(connector);
+  assert.equal(store.player("SLACK_MEHUL").rep, 0);
+});
+
+test("moved from Done to Won't Do in the tool: the rep is taken back", async () => {
+  const { connector, engine, store } = setup();
+  await engine.poll(connector);
+  connector.set(task(), priya);
+  await engine.poll(connector);
+  statusOf(connector, "done");
+  await engine.poll(connector);
+  statusOf(connector, "canceled");
+  await engine.poll(connector);
+  assert.equal(store.player("SLACK_MEHUL").rep, 0);
+  assert.equal(store.player("SLACK_MEHUL").jobsDone, 0);
+});
+
+test("reopened and given to someone else: the first person's rep is taken back", async () => {
+  const { connector, engine, store } = setup();
+  await engine.poll(connector);
+  connector.set(task(), priya);
+  await engine.poll(connector);
+  statusOf(connector, "done");
+  await engine.poll(connector);
+  statusOf(connector, "open", { assignee: priya });
+  await engine.poll(connector);
+  assert.equal(store.player("SLACK_MEHUL").rep, 0);
+});
+
+test("a ticket that stays done keeps its rep", async () => {
+  const { connector, engine, store } = setup();
+  await engine.poll(connector);
+  connector.set(task(), priya);
+  await engine.poll(connector);
+  statusOf(connector, "done");
+  await engine.poll(connector);
+  statusOf(connector, "done", { title: "Fix the checkout bug (edited)" });
+  await engine.poll(connector);
+  assert.equal(store.player("SLACK_MEHUL").rep, 200);
+});
+
+test("a ticket finished before Crew recorded who earned its rep: taken back from its assignee", async () => {
+  const { connector, engine, store } = setup();
+  await engine.poll(connector);
+  connector.set(task(), priya);
+  await engine.poll(connector);
+  statusOf(connector, "done");
+  await engine.poll(connector);
+  delete store.task("fake", "t1")!.repTo; // as saved by an older Crew
+  statusOf(connector, "open");
+  await engine.poll(connector);
+  assert.equal(store.player("SLACK_MEHUL").rep, 0);
 });

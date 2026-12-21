@@ -24,6 +24,8 @@ export interface StoredTask {
   job?: JobCard;
   /** Rep given when it was finished. */
   rep?: number;
+  /** Who got that rep (a Slack user ID), so it can be taken back if the ticket leaves Done. */
+  repTo?: string;
   /** Notifications already sent, so nothing is sent twice. */
   notified: { assigned?: boolean; overdue?: boolean };
   /** Set while (or once) the +♥ has been given, so it's never given twice. */

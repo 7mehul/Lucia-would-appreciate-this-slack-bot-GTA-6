@@ -15,5 +15,6 @@ export function jobFor(task: Task, sender: Sender, kind: CardKind, now = new Dat
     line: late ? "will really appreciate this" : "will appreciate this",
     detail: kind === "reopened" ? objectiveFor(task.title, 90) : detailFor(task),
     meta: metaFor(task, now),
+    ...(kind === "reopened" ? { title: objectiveFor(task.title) } : {}),
   };
 }

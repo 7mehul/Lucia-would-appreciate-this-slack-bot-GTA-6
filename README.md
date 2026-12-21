@@ -115,6 +115,10 @@ CREW_SANDBOX=on
 
 The [connector guide](docs/CONNECTORS.md) has the details for each. Type `/crew help` in Slack for everything else.
 
+> 🐛 **Found a bug?** Crew is young and the Jira and Linear connectors are new, so you may hit rough edges. If you
+> do, feel free to [open a pull request](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/pulls) and help out! Not sure how to fix it?
+> [Open an issue](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/new/choose) instead. Every report and fix makes Crew better for everyone. 💖
+
 > **No Slack handy?** `npm run preview` renders every card and the +♥ animation into `preview/`.
 
 ## 🏠 Run it for your team
@@ -164,7 +168,8 @@ flowchart LR
 ## 🤝 Contributing
 
 **Your team will appreciate this.** Contributions of every size are welcome: code, art, docs, or just trying it
-in your workspace and telling us what broke.
+in your workspace and telling us what broke. **If you face a bug, feel free to open a PR and help out!** Small fixes
+don't need an issue first.
 
 | Open job | Good first? |
 |---|---|

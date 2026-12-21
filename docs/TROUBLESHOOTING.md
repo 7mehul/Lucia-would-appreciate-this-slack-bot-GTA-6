@@ -90,3 +90,6 @@ The container is writing state inside itself. Mount a volume at `/data` and make
 
 [Open a bug report](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/new/choose) with the
 log lines around the problem. **Remove tokens, emails and ticket titles first.**
+
+Found the cause yourself? Feel free to open a pull request and help out! See [CONTRIBUTING.md](../CONTRIBUTING.md)
+to get set up.

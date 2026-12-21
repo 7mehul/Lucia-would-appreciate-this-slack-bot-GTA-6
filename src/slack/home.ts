@@ -1,5 +1,7 @@
 import type { types } from "@slack/bolt";
 import type { ConnectorStatus } from "../core/engine.js";
+import { currentStreak, levelFor } from "../core/players.js";
+import type { Player } from "../core/store.js";
 import { slackTime } from "./blocks.js";
 
 type KnownBlock = types.KnownBlock;
@@ -23,7 +25,17 @@ export function statusLine(s: ConnectorStatus): string {
   return `:large_green_circle: *${s.name}*: connected as ${s.connectedAs}${synced}`;
 }
 
-export function homeView(statuses: ConnectorStatus[], links: string[]): View {
+type Stats = Pick<Player, "rep" | "jobsDone" | "streakDays" | "lastDoneDay">;
+
+/** "150 · level 1 · 1 job done · 1-day streak", or a nudge before the first one. */
+export function repLine(p: Stats, now = new Date()): string {
+  if (!p.jobsDone && !p.rep) return "*Your rep:* none yet. Finish a job to get your first +♥.";
+  const jobs = `${p.jobsDone} job${p.jobsDone === 1 ? "" : "s"} done`;
+  const streak = currentStreak(p, now);
+  return `*Your rep:* ${p.rep} · level ${levelFor(p.rep)} · ${jobs}${streak ? ` · ${streak}-day streak` : ""}`;
+}
+
+export function homeView(statuses: ConnectorStatus[], links: string[], player?: Stats): View {
   const tools = statuses.filter((s) => s.id !== "sandbox");
   const sandbox = statuses.some((s) => s.id === "sandbox");
   const blocks: KnownBlock[] = [
@@ -32,6 +44,7 @@ export function homeView(statuses: ConnectorStatus[], links: string[]): View {
       "Your tickets, delivered like a job from the crew. When a ticket lands on you, the person who assigned it " +
         "*will appreciate this*. Finish it and you get the +♥.",
     ),
+    ...(player ? [mrkdwn(repLine(player))] : []),
     { type: "divider" },
   ];
 

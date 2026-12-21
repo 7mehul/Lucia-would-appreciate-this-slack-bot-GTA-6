@@ -4,12 +4,11 @@ import type { App, BlockAction, ButtonAction, RespondFn } from "@slack/bolt";
 import type { Person } from "../connectors/kit.js";
 import { isSandbox } from "../connectors/sandbox.js";
 import type { Delivery, Engine } from "../core/engine.js";
-import { levelFor } from "../core/players.js";
 import type { Store } from "../core/store.js";
 import { describe } from "./buttons.js";
 import { sendDemoJob } from "./demo-jobs.js";
 import type { SlackClient } from "./files.js";
-import { homeView, statusLine } from "./home.js";
+import { homeView, repLine, statusLine } from "./home.js";
 import { randomTeammate, slackPerson } from "./people.js";
 
 const HELP = [
@@ -42,7 +41,7 @@ export function registerCommands(app: App, deps: Deps): void {
   const { engine, store, delivery } = deps;
 
   const publishHome = (client: SlackClient, userId: string) =>
-    client.views.publish({ user_id: userId, view: homeView(engine.statuses(), store.linksFor(userId)) });
+    client.views.publish({ user_id: userId, view: homeView(engine.statuses(), store.linksFor(userId), store.player(userId)) });
 
   app.event("app_home_opened", async ({ event, client, logger }) => {
     if (event.tab !== "home") return;
@@ -122,7 +121,7 @@ function statusText(engine: Engine, store: Store, userId: string): string {
   const p = store.player(userId);
   const you = [
     links.length ? `Linked by hand: ${links.join(", ")}` : "Matched by email (no manual links)",
-    `Rep: ${p.rep} · level ${levelFor(p.rep)} · ${p.jobsDone} job${p.jobsDone === 1 ? "" : "s"} done · ${p.streakDays}-day streak`,
+    repLine(p).replace("*Your rep:*", "Rep:"),
   ];
   return `${tools}\n\n*You*\n${you.join("\n")}`;
 }

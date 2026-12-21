@@ -26,7 +26,15 @@ export interface JobCard {
   detail: string;
   /** Small print, e.g. "ENG-142 · due tomorrow". */
   meta: string;
+  /**
+   * The ticket's own short title, when the objective says something else ("Take another look").
+   * Done and closed messages use it, so they name the ticket.
+   */
+  title?: string;
 }
+
+/** What to call the ticket once it's done or closed. */
+export const titleOf = (job: JobCard): string => job.title ?? job.objective;
 
 /** The completed version of a job card. */
 export interface DoneCard extends JobCard {

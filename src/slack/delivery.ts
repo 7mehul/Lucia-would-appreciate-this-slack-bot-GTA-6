@@ -3,7 +3,7 @@
 
 import type { Delivery } from "../core/engine.js";
 import type { SentCard } from "../core/store.js";
-import type { DoneCard, JobCard } from "../render/model.js";
+import { titleOf, type DoneCard, type JobCard } from "../render/model.js";
 import { renderDoneGif, renderJobCardPng } from "../render/render.js";
 import {
   cardAltText,
@@ -26,6 +26,9 @@ export class SlackDelivery implements Delivery {
     const png = await renderJobCardPng(await withPhoto(this.client, job));
     const cardFileId = await uploadImage(this.client, png, "job.png", cardAltText(job));
     const state: JobState = { job, url: info.url, cardFileId, demo: info.demo ?? false, task: info.task };
+    // Posting right away always fails once or twice while Slack processes the image, and Slack's
+    // library logs each of those as an ERROR. Waiting first keeps the log clean; the retry stays.
+    await waitForPreview();
     const res = await withFileRetry(() =>
       this.client.chat.postMessage({ channel: to, text: fallbackText(job), blocks: jobBlocks(state) }),
     );
@@ -41,10 +44,11 @@ export class SlackDelivery implements Delivery {
   /** Swaps the card for the done line and attaches the +♥ animation to the same message. */
   async celebrate(card: SentCard, state: JobState, done: DoneCard, opts: { canUndo: boolean; where?: string }): Promise<void> {
     const thanks = `${done.sender.name} ${done.thanks}`;
-    const alt = `Done: ${state.job.objective}. ${thanks} +${done.rep} rep.`;
+    const title = titleOf(state.job);
+    const alt = `Done: ${title}. ${thanks} +${done.rep} rep.`;
     // Slack shows attached GIFs at up to 480px wide, so 1x is plenty.
     const gif = await renderDoneGif(await withPhoto(this.client, done), { scale: 1 });
-    const gifFileId = await uploadImage(this.client, gif, "done.gif", alt, `+♥ ${state.job.objective}`);
+    const gifFileId = await uploadImage(this.client, gif, "done.gif", alt, `+♥ ${title}`);
     try {
       await waitForPreview();
       const doneState: JobState = { ...state, gifFileId };
@@ -53,7 +57,7 @@ export class SlackDelivery implements Delivery {
         this.client.chat.update({
           channel: card.channel,
           ts: card.ts,
-          text: `Job done: ${state.job.objective}`,
+          text: `Job done: ${title}`,
           blocks: doneBlocks(doneState, thanks, new Date(), opts),
           file_ids: [gifFileId],
         }),
@@ -76,6 +80,6 @@ export class SlackDelivery implements Delivery {
 
   /** The job went away without being done. */
   async close(card: SentCard, state: JobState, note: string): Promise<void> {
-    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: `${note} ${state.job.objective}`, blocks: closedBlocks(state, note) });
+    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: `${note} ${titleOf(state.job)}`, blocks: closedBlocks(state, note) });
   }
 }

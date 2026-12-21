@@ -176,9 +176,12 @@ export class Engine {
     const entry = existing ?? store.putTask({ connector: c.id, task, notified: {} });
     const oldCard = entry.card && entry.job ? { card: entry.card, job: entry.job } : undefined;
     const reassigned = !!prev && prev.assignee?.id !== task.assignee?.id;
+    // Reopened, cancelled or handed on after being finished: the rep goes back, so moving a
+    // ticket Done → In Progress → Done can't earn it twice.
+    if (prev?.status === "done" && task.status !== "done") await this.takeBackRep(c, entry, prev, task);
     entry.task = task;
     if (reassigned) {
-      Object.assign(entry, { notified: {}, assignedBy: undefined, card: undefined, job: undefined, celebrated: false, rep: undefined });
+      Object.assign(entry, { notified: {}, assignedBy: undefined, card: undefined, job: undefined, celebrated: false, rep: undefined, repTo: undefined });
     }
     store.save();
 
@@ -241,7 +244,7 @@ export class Engine {
     entry.notified.assigned = true;
     // A card for a task that's already late counts as the overdue nudge too.
     if (isOverdue(task, now.getTime())) entry.notified.overdue = true;
-    if (kind === "reopened") Object.assign(entry, { celebrated: false, rep: undefined });
+    if (kind === "reopened") Object.assign(entry, { celebrated: false, rep: undefined, repTo: undefined });
     store.save();
     log.info(`${c.name} ${task.key}: sent a card to ${to} (${kind}, from ${sender.name}).`);
   }
@@ -257,10 +260,21 @@ export class Engine {
     if (!to) return;
     entry.celebrated = true;
     const award = awardRep(this.deps.store, to, entry.task.priority, this.now());
-    entry.rep = award.rep;
+    Object.assign(entry, { rep: award.rep, repTo: to });
     this.deps.store.save();
     const state = { ...this.stateFor(c, entry, entry.card, entry.job), rep: award.rep };
     await this.deps.delivery.celebrate(entry.card, state, doneCardFor(entry.job, award), { canUndo: false, where: `in ${c.name}` });
+  }
+
+  /** Takes back the rep a ticket earned, from whoever earned it. */
+  private async takeBackRep(c: Connector, entry: StoredTask, prev: Task, task: Task): Promise<void> {
+    // Tickets finished before Crew recorded who earned the rep: that was their assignee.
+    const from = entry.repTo ?? (entry.rep ? await this.deps.identity.slackUserFor(c.id, prev.assignee) : undefined);
+    if (entry.rep && from) {
+      revokeRep(this.deps.store, from, entry.rep);
+      this.deps.log.info(`${c.name} ${task.key}: no longer done, so the ${entry.rep} rep for it was taken back.`);
+    }
+    Object.assign(entry, { celebrated: false, rep: undefined, repTo: undefined });
   }
 
   private async canceledInTool(c: Connector, entry: StoredTask): Promise<void> {
@@ -296,7 +310,7 @@ export class Engine {
     }
     entry.task = { ...entry.task, status: "done", updatedAt: this.now().toISOString() };
     const award = awardRep(store, userId, entry.task.priority, this.now());
-    Object.assign(entry, { rep: award.rep, card, job: state.job });
+    Object.assign(entry, { rep: award.rep, repTo: userId, card, job: state.job });
     store.save();
     const done = doneCardFor(state.job, award);
     await delivery.celebrate(card, { ...state, undo, rep: award.rep }, done, { canUndo: !!c.undoDone, where: `in ${c.name}` });
@@ -310,7 +324,7 @@ export class Engine {
     await c.undoDone(entry.task, state.undo);
     if (state.rep) revokeRep(store, userId, state.rep);
     entry.task = { ...entry.task, status: "open", updatedAt: this.now().toISOString() };
-    Object.assign(entry, { celebrated: false, rep: undefined });
+    Object.assign(entry, { celebrated: false, rep: undefined, repTo: undefined });
     store.save();
     await delivery.restore(card, state);
   }

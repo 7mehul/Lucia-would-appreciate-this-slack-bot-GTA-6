@@ -24,6 +24,15 @@ The first release you can run for a team.
 - **Jira:** Done now works on workflows whose Done transition requires a Resolution (Crew fills it in), and names
   any other required field instead of failing with a raw HTTP 400.
 - Clearer errors for expired tokens (HTTP 401) and rate limits (HTTP 429).
+- New cards no longer log Slack "invalid slack file" errors while Slack processes the image.
+- A streak that has lapsed no longer shows in `/crew status`.
+- **Rep can't be farmed by reopening.** A ticket that leaves Done in Jira or Linear (reopened, moved to Won't Do,
+  or handed to someone else) gives back the rep it earned, so finishing the same ticket again only counts once.
+- Finishing a reopened ticket now says "*Fix the checkout bug* is done", not "*Take another look* is done".
+
+### Added
+
+- The Home tab shows your rep, level, jobs done and current streak.
 
 ## 0.1.0 - 2026-12-10 (untagged)
 

@@ -87,8 +87,8 @@ export class FakeDelivery implements Delivery {
   async showWorking() {
     this.sent.push({ kind: "working" });
   }
-  async celebrate(_card: unknown, _state: unknown, done: { sender: { name: string }; rep: number }, opts: { canUndo: boolean }) {
-    this.sent.push({ kind: "celebrate", sender: done.sender.name, canUndo: opts.canUndo, rep: done.rep });
+  async celebrate(_card: unknown, _state: unknown, done: { sender: { name: string }; rep: number; objective: string }, opts: { canUndo: boolean }) {
+    this.sent.push({ kind: "celebrate", sender: done.sender.name, canUndo: opts.canUndo, rep: done.rep, objective: done.objective });
   }
   async restore() {
     this.sent.push({ kind: "restore" });

@@ -23,6 +23,10 @@ So connectors never have to understand a tool's webhooks or event history.
 
 You can turn on several at once. Each runs on its own.
 
+> 🐛 **Jira and Linear are new.** They're checked against Atlassian's and Linear's published APIs and fully tested,
+> but they haven't met many real teams yet. If something's off with your setup, feel free to
+> [open a pull request](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/pulls) and help out, or [open an issue](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/new/choose) with what you saw.
+
 ## Jira
 
 For **Jira Cloud** (`yourteam.atlassian.net`). Jira Data Center and Server aren't supported yet; that would be a

@@ -28,6 +28,12 @@ export function awardRep(store: Store, slackUserId: string, priority: Priority |
   return { rep: gained, level: levelFor(p.rep), streakDays: p.streakDays };
 }
 
+/** The streak as of today: it only counts if the last job was done today or yesterday. */
+export function currentStreak(p: { streakDays: number; lastDoneDay?: string }, now = new Date()): number {
+  const yesterday = day(new Date(now.getTime() - 86_400_000));
+  return p.lastDoneDay === day(now) || p.lastDoneDay === yesterday ? p.streakDays : 0;
+}
+
 /** For Undo. The streak stays: you did show up today. */
 export function revokeRep(store: Store, slackUserId: string, gained: number): void {
   const p = store.player(slackUserId);

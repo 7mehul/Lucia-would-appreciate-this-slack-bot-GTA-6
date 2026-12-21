@@ -1,5 +1,5 @@
 import type { types } from "@slack/bolt";
-import type { JobCard } from "../render/model.js";
+import { titleOf, type JobCard } from "../render/model.js";
 
 type KnownBlock = types.KnownBlock;
 
@@ -111,7 +111,7 @@ export function doneBlocks(state: JobState, thanks: string, at: Date, opts: { ca
   const section: KnownBlock = {
     type: "section",
     block_id: freshId("done"),
-    text: { type: "mrkdwn", text: `:white_check_mark: *${state.job.objective}* is done. ${sentence}` },
+    text: { type: "mrkdwn", text: `:white_check_mark: *${titleOf(state.job)}* is done. ${sentence}` },
     ...(canUndo ? { accessory: { type: "button", action_id: "job_undo", text: plain("Undo"), value: stateValue(state) } } : {}),
   };
   const where = opts.where ? ` ${opts.where}` : "";
@@ -121,7 +121,7 @@ export function doneBlocks(state: JobState, thanks: string, at: Date, opts: { ca
 /** The job went away without being done (won't do, reassigned…): no +♥, just a quiet note. */
 export function closedBlocks(state: JobState, why: string): KnownBlock[] {
   return [
-    { type: "section", block_id: freshId("closed"), text: { type: "mrkdwn", text: `~${state.job.objective}~` } },
+    { type: "section", block_id: freshId("closed"), text: { type: "mrkdwn", text: `~${titleOf(state.job)}~` } },
     note(why),
   ];
 }
