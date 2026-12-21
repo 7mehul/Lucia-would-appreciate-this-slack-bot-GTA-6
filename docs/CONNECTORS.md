@@ -19,7 +19,7 @@ So connectors never have to understand a tool's webhooks or event history.
 | [Jira](#jira) | ✅ Built in | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
 | [Linear](#linear) | ✅ Built in | `LINEAR_API_KEY` |
 | [Sandbox](#the-sandbox) | ✅ Built in | `CREW_SANDBOX=on` |
-| GitHub Issues, Asana, Trello, ClickUp… | 🙋 [Open job](#write-your-own) | |
+| [GitHub Issues](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/15), [Asana](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/16), [Trello](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/17), [ClickUp…](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/18) | 🙋 [Open job](#write-your-own) | |
 
 You can turn on several at once. Each runs on its own.
 

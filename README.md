@@ -158,12 +158,12 @@ flowchart LR
 - [x] Slack: demo jobs, Done / Undo / Snooze, +♥ animation in the same message
 - [x] **Connector kit**, plus **Jira**, **Linear** and a **sandbox**: polling, sender rules, Done and Undo move the ticket
 - [x] Rep, levels and streaks
-- [ ] **AI objective titles** with any provider, plus a plain fallback
+- [ ] **AI objective titles** with any provider, plus a plain fallback ([#21](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/21))
 - [x] Docker image, Compose file and a [deploy guide](docs/DEPLOY.md)
-- [ ] One-click deploy buttons
-- [ ] More connectors: GitHub Issues, Asana, Trello, ClickUp…
-- [ ] Due-soon nudges, a weekly recap, an opt-in leaderboard
-- [ ] Verified on Slack's mobile apps
+- [ ] One-click deploy buttons ([#25](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/25))
+- [ ] More connectors: [GitHub Issues](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/15), [Asana](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/16), [Trello](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/17), [ClickUp…](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/18)
+- [ ] [Due-soon nudges](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/22), a [weekly recap](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/23), an [opt-in leaderboard](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/24)
+- [ ] Verified on Slack's mobile apps ([#9](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/9))
 
 ## 🤝 Contributing
 
@@ -173,12 +173,14 @@ don't need an issue first.
 
 | Open job | Good first? |
 |---|---|
-| Check the cards and animation on Slack for iOS and Android | ✅ |
-| Add a new map palette (night city, snow, desert…) | ✅ |
-| Draw another illustrated demo avatar | ✅ |
-| Add a GitHub Issues, Asana or Trello connector ([guide](docs/CONNECTORS.md#write-your-own)) | ✅ |
-| Try the Jira or Linear connector on your team and report what's odd | ✅ |
-| AI objective titles with any provider | |
+| [Check the cards and animation on Slack for iOS and Android](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/9) | ✅ |
+| [Add a new map palette (night city, snow, desert…)](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/10) | ✅ |
+| [Draw another illustrated demo avatar](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/11) | ✅ |
+| [Try the Jira or Linear connector on your team and report what's odd](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/12) | ✅ |
+| Add a [GitHub Issues](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/15), [Asana](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/16) or [Trello](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/17) connector ([guide](docs/CONNECTORS.md#write-your-own)) | |
+| [AI objective titles with any provider](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues/21) | |
+
+See [all open jobs](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/issues), or just the [good first issues](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/labels/good%20first%20issue).
 
 Start with [**CONTRIBUTING.md**](CONTRIBUTING.md). It covers setup, a tour of the code, and how to add a connector.
 Please also read the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues privately ([SECURITY.md](SECURITY.md)).
