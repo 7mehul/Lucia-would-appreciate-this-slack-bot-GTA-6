@@ -13,7 +13,7 @@ the approach before you put in the time.
 
 ## Get set up
 
-You need **Node.js 20+**.
+You need **Node.js 22+**.
 
 ```bash
 git clone https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6.git crew

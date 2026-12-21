@@ -1,0 +1,21 @@
+# Run Crew with Docker Compose:
+#   cp .env.example .env   # add your Slack tokens (and Jira / Linear if you use them)
+#   docker compose up -d --build
+#   docker compose logs -f crew
+#
+# Run only one copy per Slack app. Two copies would both deliver every new ticket.
+services:
+  crew:
+    build: .
+    # Or skip the build and use a released image:
+    # image: ghcr.io/7mehul/lucia-would-appreciate-this-slack-bot-gta-6:latest
+    env_file: .env
+    environment:
+      DATA_DIR: /data # keep state on the volume, whatever .env says
+    volumes:
+      - crew-data:/data
+    restart: unless-stopped
+    init: true
+
+volumes:
+  crew-data:

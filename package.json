@@ -1,8 +1,8 @@
 {
   "name": "crew",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "A free, self-hosted Slack bot that delivers your tickets as game-style job cards, and pays you in +\u2665 when you finish them.",
+  "description": "A free, self-hosted Slack bot that delivers your tickets as game-style job cards, and pays you in +♥ when you finish them.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,11 +17,13 @@
     "gamification",
     "productivity",
     "self-hosted",
-    "satori"
+    "satori",
+    "linear",
+    "docker"
   ],
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",

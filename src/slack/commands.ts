@@ -129,7 +129,7 @@ function statusText(engine: Engine, store: Store, userId: string): string {
 
 async function link(engine: Engine, store: Store, userId: string, query: string, respond: RespondFn): Promise<void> {
   if (!query) {
-    await respond({ response_type: "ephemeral", text: "Who are you in your ticket tool? For example `/crew link Mehul` or `/crew link me@work.com`." });
+    await respond({ response_type: "ephemeral", text: "Who are you in your ticket tool? For example `/crew link Priya` or `/crew link priya@work.com`." });
     return;
   }
   const tools = engine.statuses().map((s) => engine.connector(s.id)!).filter((c) => c.searchPeople && c.id !== "sandbox");

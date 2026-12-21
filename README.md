@@ -13,9 +13,10 @@ then pays you in **+♥** when you finish them.
 [![License: MIT](https://img.shields.io/badge/license-MIT-ef9f27)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-d4537e)](CONTRIBUTING.md)
 [![Self-hosted](https://img.shields.io/badge/hosting-self--hosted-0f6e56)](#-try-it-in-5-minutes)
-[![Node 20+](https://img.shields.io/badge/node-20%2B-534ab7)](https://nodejs.org)
+[![Node 22+](https://img.shields.io/badge/node-22%2B-534ab7)](https://nodejs.org)
+[![Release](https://img.shields.io/github/v/release/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6?color=d4537e)](https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/releases)
 
-[**Try it**](#-try-it-in-5-minutes) · [**How it works**](#-how-it-works) · [**Roadmap**](#%EF%B8%8F-roadmap) · [**Contribute**](#-contributing)
+[**Try it**](#-try-it-in-5-minutes) · [**Run it for your team**](#-run-it-for-your-team) · [**How it works**](#-how-it-works) · [**Roadmap**](#%EF%B8%8F-roadmap) · [**Contribute**](#-contributing)
 
 </div>
 
@@ -70,7 +71,7 @@ The card is always "from" a real person, with their real Slack profile photo.
 
 ## 🚀 Try it in 5 minutes
 
-You need **Node.js 20+** and a Slack workspace where you can install apps. A free workspace works fine.
+You need **Node.js 22+** and a Slack workspace where you can install apps. A free workspace works fine.
 
 **1. Create the Slack app**
 
@@ -116,6 +117,20 @@ The [connector guide](docs/CONNECTORS.md) has the details for each. Type `/crew 
 
 > **No Slack handy?** `npm run preview` renders every card and the +♥ animation into `preview/`.
 
+## 🏠 Run it for your team
+
+`npm run dev` is for trying it out. For a copy that stays on, use Docker (no ports to open, nothing public):
+
+```bash
+cp .env.example .env        # your tokens, plus Jira / Linear
+docker compose up -d --build
+docker compose logs -f crew
+```
+
+Prefer a released image, a plain server with systemd, or a hosting platform like Railway, Render or Fly.io? The
+[deploy guide](docs/DEPLOY.md) covers each, plus updates, backups and removing Crew. Something not working? See
+[Troubleshooting](docs/TROUBLESHOOTING.md).
+
 ## 🧠 How it works
 
 ```mermaid
@@ -140,7 +155,8 @@ flowchart LR
 - [x] **Connector kit**, plus **Jira**, **Linear** and a **sandbox**: polling, sender rules, Done and Undo move the ticket
 - [x] Rep, levels and streaks
 - [ ] **AI objective titles** with any provider, plus a plain fallback
-- [ ] Docker image and one-click deploys
+- [x] Docker image, Compose file and a [deploy guide](docs/DEPLOY.md)
+- [ ] One-click deploy buttons
 - [ ] More connectors: GitHub Issues, Asana, Trello, ClickUp…
 - [ ] Due-soon nudges, a weekly recap, an opt-in leaderboard
 - [ ] Verified on Slack's mobile apps
@@ -165,6 +181,9 @@ Please also read the [Code of Conduct](CODE_OF_CONDUCT.md), and report security 
 ## 🙋 FAQ
 
 **Does it cost anything?** No. You create your own Slack app and run Crew yourself. AI titles are optional and use your own key.
+
+**Where should I run it?** Anywhere that stays on: a small VPS, a home server, a Raspberry Pi, or a hosting
+platform's background worker. It needs no public URL. See the [deploy guide](docs/DEPLOY.md).
 
 **Where does my data go?** Nowhere new. Crew runs wherever you run it and talks only to Slack and the ticket tools you connect. It keeps a small state file (`data/crew-state.json`) with ticket keys, titles and who's linked to whom.
 

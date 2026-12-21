@@ -1,0 +1,7 @@
+# Only what the image needs. Everything else (.env, data/, PLAN.md, promo/…) stays out.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src/**
