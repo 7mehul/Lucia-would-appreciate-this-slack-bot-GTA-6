@@ -11,7 +11,16 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # One pull request for all workflow actions, instead of one per action.
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Node major versions are upgraded by hand, from one LTS release to the next (24 → 26),
+      # so Dependabot doesn't suggest odd-numbered releases like 25 that never get long-term support.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
