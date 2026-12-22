@@ -3,7 +3,9 @@
 All notable changes to Crew. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.1] - 2026-12-22
+
+Bug fixes from a thorough round of testing. Upgrading keeps your rep, streaks and links.
 
 ### Fixed
 
@@ -65,4 +67,5 @@ The first release you can run for a team.
 - `/crew` commands (`help`, `demo`, `status`, `sync`, `link`, `unlink`, `sandbox`) and an App Home.
 - `npm run preview`, `npm run new-connector` and `npm run connector:try` for contributors.
 
+[1.0.1]: https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/releases/tag/v1.0.1
 [1.0.0]: https://github.com/7mehul/Lucia-would-appreciate-this-slack-bot-GTA-6/releases/tag/v1.0.0

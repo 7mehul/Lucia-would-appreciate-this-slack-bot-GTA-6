@@ -45,7 +45,7 @@ docker run -d --name crew --restart unless-stopped \
   ghcr.io/7mehul/lucia-would-appreciate-this-slack-bot-gta-6:latest
 ```
 
-Pin a version (`:1.0.0`) if you'd rather update on purpose. To update: `docker pull` the new tag, then remove and
+Pin a version (`:1.0.1`) if you'd rather update on purpose. To update: `docker pull` the new tag, then remove and
 re-run the container. The volume keeps the state.
 
 ## Option 3: a server with Node.js
