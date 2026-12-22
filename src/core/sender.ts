@@ -28,6 +28,12 @@ export function senderFor({ assignee, assigneeSlack, assignedBy, assignedBySlack
   };
 }
 
+/** What can follow a comma in a name without being a first name. */
+const AFTER_COMMA = /^(jr|sr|esq|ph\.?d|m\.?d|mba|cpa|inc|ltd|llc)\b|^(II|III|IV)\b/i;
+
+/** "Sam Rivera" → "Sam", and so is "Rivera, Sam", as some companies write it. */
 export function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0] || name;
+  const [, afterComma] = name.trim().match(/^[^,()]+,\s*(\p{L}[^,]*)$/u) ?? [];
+  const given = afterComma && !AFTER_COMMA.test(afterComma) ? afterComma : name.trim();
+  return given.split(/\s+/)[0] || name;
 }

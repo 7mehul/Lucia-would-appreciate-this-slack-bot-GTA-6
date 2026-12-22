@@ -49,6 +49,9 @@ export class FakeConnector implements Connector {
   async fetchAssigned({ since }: { since?: Date }) {
     return [...this.tasks.values()].filter((t) => since || (t.assignee && t.status === "open"));
   }
+  async fetchTask(t: Task) {
+    return this.tasks.get(t.id);
+  }
   async whoAssigned(t: Task) {
     return this.assigners.get(t.id);
   }
@@ -113,9 +116,12 @@ export const fakeIdentity: Identity = {
   async slackUserByEmail() {
     return undefined;
   },
+  async timeZone() {
+    return undefined;
+  },
 };
 
-const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+export const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 export function setup() {
   const connector = new FakeConnector();

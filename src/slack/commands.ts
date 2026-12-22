@@ -3,6 +3,7 @@
 import type { App, BlockAction, ButtonAction, RespondFn } from "@slack/bolt";
 import type { Person } from "../connectors/kit.js";
 import { isSandbox } from "../connectors/sandbox.js";
+import { dayIn } from "../core/days.js";
 import type { Delivery, Engine } from "../core/engine.js";
 import type { Identity } from "../core/identity.js";
 import type { Store } from "../core/store.js";
@@ -33,22 +34,43 @@ const SANDBOX_HELP = [
   "`/crew sandbox cancel <KEY>` · `/crew sandbox reopen <KEY>` · `/crew sandbox list`",
 ].join("\n");
 
+const SMALL_TALK =
+  "I'm not much of a talker. I bring you your tickets, and the buttons on each card do the rest. " +
+  "Type `/crew help` to see what else I can do, or `/crew demo` for a sample.";
+
+const HOUR = 3_600_000;
+
 interface Deps {
   engine: Engine;
   store: Store;
   delivery: Delivery;
-  identity: Pick<Identity, "slackUserByEmail">;
+  identity: Pick<Identity, "slackUserByEmail" | "timeZone">;
 }
 
 export function registerCommands(app: App, deps: Deps): void {
   const { engine, store, delivery, identity } = deps;
 
-  const publishHome = (client: SlackClient, userId: string) =>
-    client.views.publish({ user_id: userId, view: homeView(engine.statuses(), store.linksFor(userId), store.player(userId)) });
+  const publishHome = async (client: SlackClient, userId: string) => {
+    const zone = await identity.timeZone(userId);
+    await client.views.publish({ user_id: userId, view: homeView(engine.statuses(), store.linksFor(userId), store.player(userId), zone) });
+  };
 
   app.event("app_home_opened", async ({ event, client, logger }) => {
     if (event.tab !== "home") return;
     await publishHome(client, event.user).catch((e: unknown) => logger.error(e));
+  });
+
+  // Crew only knows commands. If someone writes to it anyway, say so instead of ignoring them,
+  // but not after every message. (Needs message.im and im:history, see slack-manifest.yml.)
+  const answered = new Map<string, number>();
+  app.event("message", async ({ event, client, logger }) => {
+    const m = event as { channel: string; channel_type?: string; subtype?: string; bot_id?: string; user?: string; thread_ts?: string };
+    if (m.channel_type !== "im" || m.subtype || m.bot_id || !m.user) return;
+    if (Date.now() - (answered.get(m.user) ?? 0) < HOUR) return;
+    answered.set(m.user, Date.now());
+    await client.chat
+      .postMessage({ channel: m.channel, text: SMALL_TALK, ...(m.thread_ts ? { thread_ts: m.thread_ts } : {}) })
+      .catch((e: unknown) => logger.error("Couldn't answer a message", e));
   });
 
   app.action(/^home_demo_/, async ({ ack, body, client, logger }) => {
@@ -74,7 +96,7 @@ export function registerCommands(app: App, deps: Deps): void {
           return;
         }
         case "status":
-          return void (await say(statusText(engine, store, userId)));
+          return void (await say(statusText(engine, store, userId, await identity.timeZone(userId))));
         case "sync": {
           const ids = engine.statuses().map((s) => s.id);
           if (!ids.length) return void (await say("No ticket tool is connected, so there's nothing to sync."));
@@ -131,14 +153,14 @@ export function registerCommands(app: App, deps: Deps): void {
   });
 }
 
-function statusText(engine: Engine, store: Store, userId: string): string {
+function statusText(engine: Engine, store: Store, userId: string, zone?: string): string {
   const statuses = engine.statuses();
   const tools = statuses.length ? statuses.map(statusLine).join("\n") : "No ticket tool connected yet. Add Jira or Linear to `.env`.";
   const links = store.linksFor(userId);
   const p = store.player(userId);
   const you = [
     links.length ? `Linked by hand: ${links.join(", ")}` : "Matched by email (no manual links)",
-    repLine(p).replace("*Your rep:*", "Rep:"),
+    repLine(p, new Date(), zone).replace("*Your rep:*", "Rep:"),
   ];
   return `${tools}\n\n*You*\n${you.join("\n")}`;
 }
@@ -176,11 +198,6 @@ async function link(engine: Engine, store: Store, userId: string, query: string,
     return;
   }
   await respond({ response_type: "ephemeral", text: "Which one is you?", blocks: [{ type: "section", text: { type: "mrkdwn", text: "Which one is you?" } }, ...blocks] });
-}
-
-function yesterday(): string {
-  const d = new Date(Date.now() - 86_400_000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 const SAMPLE_TITLES = [
@@ -227,7 +244,7 @@ async function sandbox(engine: Engine, client: SlackClient, userId: string, arg:
     case "bot":
       return assign({ id: "automation", name: "Sandbox automation", isBot: true });
     case "overdue":
-      return assign({ id: "priya", name: "Priya Shah" }, { dueAt: yesterday() });
+      return assign({ id: "priya", name: "Priya Shah" }, { dueAt: dayIn(Date.now() - 24 * HOUR, me?.timeZone) });
     case "done":
       return change("done", "is done in the sandbox. Watch the card");
     case "cancel":

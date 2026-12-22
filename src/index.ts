@@ -1,6 +1,6 @@
 import { App, type LogLevel } from "@slack/bolt";
 import { resolve } from "node:path";
-import { loadConfig } from "./config.js";
+import { loadConfig, readEnv } from "./config.js";
 import { loadConnectors } from "./connectors/index.js";
 import { Engine } from "./core/engine.js";
 import { SlackIdentity } from "./core/identity.js";
@@ -11,7 +11,8 @@ import { describe, registerButtons } from "./slack/buttons.js";
 import { registerCommands } from "./slack/commands.js";
 import { SlackDelivery } from "./slack/delivery.js";
 
-const config = loadConfig();
+const env = readEnv();
+const config = loadConfig(env);
 const dataDir = resolve(config.DATA_DIR);
 
 const app = new App({
@@ -30,7 +31,7 @@ try {
   console.error(`Crew can't use its data folder (${dataDir}): ${describe(err)}\nCheck DATA_DIR, and that Crew is allowed to read and write there.`);
   process.exit(1);
 }
-const { connectors, problems } = loadConnectors(process.env, {
+const { connectors, problems } = loadConnectors(env, {
   fetch: globalThis.fetch,
   log: (m) => app.logger.info(m),
   dataDir,

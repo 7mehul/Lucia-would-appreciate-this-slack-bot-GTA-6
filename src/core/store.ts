@@ -40,13 +40,15 @@ export interface StoredTask {
   changedAt?: string;
   /** Snoozed: when the card comes back. */
   snoozedUntil?: string;
+  /** Deleted in the tool (or moved out of Crew's sight), rather than closed. */
+  gone?: boolean;
 }
 
 export interface Player {
   rep: number;
   jobsDone: number;
   streakDays: number;
-  /** Last day (YYYY-MM-DD, server time) a job was done. */
+  /** Last day (YYYY-MM-DD, where they are) a job was done. */
   lastDoneDay?: string;
 }
 

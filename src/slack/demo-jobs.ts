@@ -21,8 +21,9 @@ async function demoSender(client: SlackClient, userId: string, scenario: string,
 }
 
 /** Sends a demo job to the user's DM with the app and returns that DM's channel ID. */
-export async function sendDemoJob(client: SlackClient, delivery: Delivery, userId: string, scenario: string): Promise<string> {
-  const base = demoJobs[scenario] ?? demoJobs.assigned!;
+export async function sendDemoJob(client: SlackClient, delivery: Delivery, userId: string, name: string): Promise<string> {
+  const scenario = Object.hasOwn(demoJobs, name.toLowerCase()) ? name.toLowerCase() : "assigned";
+  const base = demoJobs[scenario]!;
   const job = { ...base, sender: await demoSender(client, userId, scenario, base.sender) };
   const card = await delivery.sendJob(userId, job, { url: DEMO_URL, demo: true });
   return card.channel;

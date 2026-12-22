@@ -61,12 +61,17 @@ const CATCH_UP = 5 * MINUTE;
 const KEEP_TRYING = 24 * HOUR;
 /** How often to look for snoozed cards that are due back. */
 const SNOOZE_CHECK = 10_000;
+/** The first and the last place on Earth where a day ends (UTC+14 and UTC-12). */
+const DAY_ENDS_FIRST = "Etc/GMT-14";
+const DAY_ENDS_LAST = "Etc/GMT+12";
 
 export class Engine {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly status = new Map<string, ConnectorStatus>();
   private readonly failures = new Map<string, number>();
   private readonly running = new Map<string, Promise<void>>();
+  /** A sync asked for while another was running, to start right after it. */
+  private readonly upNext = new Map<string, Promise<void>>();
   /** The last piece of work per connector, so syncs and returning snoozes take turns. */
   private readonly turns = new Map<string, Promise<unknown>>();
   /** Tickets being marked done (or undone) from Slack right now. */
@@ -116,18 +121,12 @@ export class Engine {
   private schedule(c: Connector, delay: number): void {
     const timer = setTimeout(async () => {
       let next = this.deps.pollMs;
-      const st = this.status.get(c.id)!;
       try {
         await this.sync(c);
-        st.error = undefined;
-        this.failures.set(c.id, 0);
       } catch (err) {
         // Back off on repeated failures (up to 10 minutes) instead of hammering the API.
-        const n = (this.failures.get(c.id) ?? 0) + 1;
-        this.failures.set(c.id, n);
-        next = Math.min(this.deps.pollMs * 2 ** n, 10 * 60_000);
-        st.error = describe(err);
-        this.deps.log.warn(`${c.name}: sync failed (trying again in ${Math.round(next / 1000)}s). ${st.error}`);
+        next = Math.min(this.deps.pollMs * 2 ** (this.failures.get(c.id) ?? 1), 10 * 60_000);
+        this.deps.log.warn(`${c.name}: sync failed (trying again in ${Math.round(next / 1000)}s). ${describe(err)}`);
       }
       if (!this.stopped) this.schedule(c, next);
     }, delay);
@@ -135,19 +134,51 @@ export class Engine {
     this.timers.set(c.id, timer);
   }
 
-  /** Syncs now (from `/crew sync`, or right after a sandbox change). Waits for a sync in progress. */
+  /**
+   * Syncs now (from `/crew sync`, or right after a sandbox change). If a sync is already running it
+   * may have asked the tool too early to see what's new, so another one follows straight after.
+   */
   async syncNow(id: string): Promise<void> {
     const c = this.connector(id);
-    if (c) await this.sync(c);
+    if (!c) return;
+    const running = this.running.get(id);
+    if (!running) return this.sync(c);
+    let next = this.upNext.get(id);
+    if (!next) {
+      next = running
+        .catch(() => undefined)
+        .then(() => {
+          this.upNext.delete(id);
+          return this.sync(c);
+        });
+      this.upNext.set(id, next);
+    }
+    return next;
   }
 
   /** One sync at a time per connector: a second caller waits for the one running. */
   private sync(c: Connector): Promise<void> {
     const running = this.running.get(c.id);
     if (running) return running;
-    const p = this.inTurn(c, () => this.poll(c)).finally(() => this.running.delete(c.id));
+    const p = this.inTurn(c, () => this.pollAndReport(c)).finally(() => this.running.delete(c.id));
     this.running.set(c.id, p);
     return p;
+  }
+
+  /** Polls, and keeps what `/crew status` says about the connection up to date. */
+  private async pollAndReport(c: Connector): Promise<void> {
+    const st = this.status.get(c.id)!;
+    try {
+      await this.poll(c);
+    } catch (err) {
+      st.error = describe(err);
+      this.failures.set(c.id, (this.failures.get(c.id) ?? 0) + 1);
+      throw err;
+    }
+    st.error = undefined;
+    this.failures.set(c.id, 0);
+    // The connection was down when Crew started, and it's back.
+    if (!st.connectedAs) st.connectedAs = await c.check().catch(() => undefined);
   }
 
   private inTurn<T>(c: Connector, work: () => Promise<T>): Promise<T> {
@@ -218,6 +249,9 @@ export class Engine {
     // ticket Done → In Progress → Done can't earn it twice.
     if (prev?.status === "done" && task.status !== "done") await this.takeBackRep(c, entry, prev, task);
     entry.task = task;
+    entry.gone = undefined;
+    // A new due date that isn't here yet earns a new nudge if it's missed too.
+    if (prev && prev.dueAt !== task.dueAt && entry.notified.overdue && !(await this.isLate(c, task))) entry.notified.overdue = false;
     if (reassigned) {
       Object.assign(entry, {
         notified: {},
@@ -234,7 +268,7 @@ export class Engine {
     store.save();
 
     if (sync.firstSync) {
-      entry.notified = { assigned: true, overdue: isOverdue(task, this.now().getTime()) };
+      entry.notified = { assigned: true, overdue: await this.isLate(c, task) };
       return true;
     }
     if (reassigned && oldCard && prev?.status === "open") {
@@ -303,19 +337,54 @@ export class Engine {
       const p = entry.pending;
       if (!p || tried.has(entry) || this.changing.has(entry) || Date.parse(p.retryAt) > now) continue;
       const status = p.event === "completed" ? "done" : p.event === "canceled" ? "canceled" : "open";
-      if (entry.task.status === status) await this.deliver(c, entry, p.event);
+      const stillTrue = entry.task.status === status && (p.event !== "overdue" || (await this.isLate(c, entry.task)));
+      if (stillTrue) await this.deliver(c, entry, p.event);
       else entry.pending = undefined; // things moved on
     }
   }
 
   private async checkOverdue(c: Connector): Promise<void> {
-    const now = this.now().getTime();
     for (const entry of this.deps.store.openTasks()) {
-      if (entry.connector !== c.id || entry.notified.overdue || !isOverdue(entry.task, now)) continue;
       // A card is already on its way, or they asked for some peace: it'll say it's late when it lands.
-      if (entry.pending || entry.snoozedUntil) continue;
+      const wait = () => entry.pending || entry.snoozedUntil || this.changing.has(entry) || entry.task.status !== "open";
+      if (entry.connector !== c.id || entry.notified.overdue || wait()) continue;
+      if (!(await this.isLate(c, entry.task)) || !(await this.isStillOpen(c, entry)) || wait()) continue;
       await this.deliver(c, entry, "overdue");
     }
+  }
+
+  /** Is it late for the person it's assigned to? Their day may end hours before or after the server's. */
+  private async isLate(c: Connector, task: Task): Promise<boolean> {
+    const now = this.now().getTime();
+    if (!isOverdue(task, now, DAY_ENDS_FIRST)) return false;
+    if (isOverdue(task, now, DAY_ENDS_LAST)) return true;
+    const { identity } = this.deps;
+    const who = await identity.slackUserFor(c.id, task.assignee).catch(() => undefined);
+    return isOverdue(task, now, who && (await identity.timeZone(who)));
+  }
+
+  /**
+   * Asks the tool about a ticket before reminding anyone of it. Tools don't announce deleted
+   * tickets, so this is where Crew finds out, and closes the card.
+   */
+  private async isStillOpen(c: Connector, entry: StoredTask): Promise<boolean> {
+    if (!c.fetchTask) return true;
+    let fresh: Task | undefined;
+    try {
+      fresh = await c.fetchTask(entry.task);
+    } catch (err) {
+      this.deps.log.warn(`${c.name} ${entry.task.key}: couldn't check it's still there. ${describe(err)}`);
+      return true;
+    }
+    // Finished or handed on since the last sync? The next one takes care of that.
+    if (fresh) return fresh.status === "open" && fresh.assignee?.id === entry.task.assignee?.id;
+    if (this.changing.has(entry)) return false;
+    const now = this.now().toISOString();
+    this.deps.log.info(`${c.name} ${entry.task.key}: it isn't there any more, so its card is closed.`);
+    entry.task = { ...entry.task, status: "canceled", updatedAt: now };
+    Object.assign(entry, { gone: true, changedAt: now });
+    await this.deliver(c, entry, "canceled");
+    return false;
   }
 
   // ---------- Snooze ----------
@@ -334,7 +403,8 @@ export class Engine {
     for (const entry of this.deps.store.openTasks()) {
       if (entry.connector !== c.id || !entry.snoozedUntil || Date.parse(entry.snoozedUntil) > now) continue;
       entry.snoozedUntil = undefined;
-      const late = !entry.notified.overdue && isOverdue(entry.task, now);
+      if (!(await this.isStillOpen(c, entry)) || this.changing.has(entry) || entry.task.status !== "open") continue;
+      const late = !entry.notified.overdue && (await this.isLate(c, entry.task));
       await this.deliver(c, entry, late ? "overdue" : "snoozed");
     }
   }
@@ -368,14 +438,15 @@ export class Engine {
     const assignedBySlack = await identity.slackUserFor(c.id, entry.assignedBy).catch(() => undefined);
     const sender = senderFor({ assignee: task.assignee, assigneeSlack: to, assignedBy: entry.assignedBy, assignedBySlack });
     const now = this.now();
-    const job = jobFor(task, sender, kind, now);
+    const zone = await identity.timeZone(to);
+    const job = jobFor(task, sender, kind, now, zone);
 
     entry.card = await delivery.sendJob(to, job, { url: task.url, task: this.ref(c, task) });
     entry.job = job;
     entry.snoozedUntil = undefined;
     entry.notified.assigned = true;
     // A card for a task that's already late counts as the overdue nudge too.
-    if (isOverdue(task, now.getTime())) entry.notified.overdue = true;
+    if (isOverdue(task, now.getTime(), zone)) entry.notified.overdue = true;
     if (kind === "reopened") Object.assign(entry, { celebrated: false, rep: undefined, repTo: undefined });
     store.save();
     log.info(`${c.name} ${task.key}: sent a card to ${to} (${kind}, from ${sender.name}).`);
@@ -396,8 +467,9 @@ export class Engine {
     } else {
       const to = await identity.slackUserFor(c.id, entry.task.assignee);
       if (!to) return;
+      const zone = await identity.timeZone(to);
       entry.celebrated = true;
-      award = awardRep(store, to, entry.task.priority, this.now());
+      award = awardRep(store, to, entry.task.priority, this.now(), zone);
       Object.assign(entry, { rep: award.rep, repTo: to });
       store.save();
     }
@@ -425,16 +497,18 @@ export class Engine {
   private async canceledInTool(c: Connector, entry: StoredTask): Promise<void> {
     entry.snoozedUntil = undefined;
     if (entry.celebrated || !entry.card || !entry.job) return;
-    await this.deps.delivery.close(entry.card, this.stateFor(c, entry, entry.card, entry.job), `Closed in ${c.name} without being done. No +♥ this time.`);
+    const why = entry.gone ? `This ticket isn't in ${c.name} any more.` : `Closed in ${c.name} without being done. No +♥ this time.`;
+    await this.deps.delivery.close(entry.card, this.stateFor(c, entry, entry.card, entry.job), why);
   }
 
   // ---------- From the buttons in Slack ----------
 
   /** Done on a real ticket: mark it done in the tool, then celebrate. */
   async finishFromSlack(state: JobState, card: SentCard, userId: string): Promise<void> {
-    const { store, delivery } = this.deps;
+    const { store, delivery, identity } = this.deps;
     const { c, entry } = this.lookup(state);
     await delivery.showWorking(card, state);
+    const zone = await identity.timeZone(userId);
 
     if (entry.celebrated && entry.task.status === "done") {
       // Already finished (in the tool, or a retry after a hiccup): just show the +♥ again.
@@ -454,7 +528,7 @@ export class Engine {
       store.save();
       throw err;
     }
-    const award = awardRep(store, userId, entry.task.priority, this.now());
+    const award = awardRep(store, userId, entry.task.priority, this.now(), zone);
     Object.assign(entry, { rep: award.rep, repTo: userId, card, job: state.job });
     store.save();
     const done = doneCardFor(state.job, award);

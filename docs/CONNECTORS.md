@@ -52,11 +52,14 @@ JIRA_DONE_STATUS=Done
 
 - **What counts as done:** anything in Jira's *Done* status category. If its resolution or status is *Won't Do*,
   *Duplicate*, *Declined* and the like, the card is closed quietly with no +♥.
+- **Settings can be pasted as they are.** `JIRA_BASE_URL` can be the link of any page on your site, and an `ORDER BY`
+  at the end of `JIRA_JQL` is ignored.
 - **Who assigned it:** the person in the issue's history who last gave it to the current assignee, or else whoever
   created it. Jira Automation counts as "The crew".
 - **Done in Slack** moves the issue through a transition into the Done category (never *Won't Do*). If that transition
   has a screen that requires a **Resolution**, Crew fills it in (*Done* or *Fixed*). If it requires anything else, the
-  card says which field, and you finish that one in Jira. **Undo** moves it back to the status it came from.
+  card says which field, and you finish that one in Jira. **Undo** moves it back to the status it came from. If someone already finished the
+  issue in Jira, Done just celebrates.
 - **Emails:** Jira hides emails for people who set their profile to private. They won't be matched automatically;
   they can type `/crew link their-name` once.
 
@@ -137,6 +140,7 @@ export default defineConnector({
       name: "Trello",
       async check() { /* any cheap call; return who you're connected as */ },
       async fetchAssigned({ since }) { /* see below */ },
+      async fetchTask(task) { /* optional: that task as it is now, or undefined if it's been deleted */ },
       async whoAssigned(task) { /* optional: the person who gave it to the assignee */ },
       async markDone(task) { /* mark it done; return what undoDone needs */ },
       async undoDone(task, token) { /* optional: put it back */ },
@@ -178,6 +182,8 @@ Tips:
   HTTP errors into readable messages ("check the credentials" on a 401).
 - **Emails matter.** They're how people are matched to Slack. If the tool hides them, `searchPeople` lets people
   link themselves with `/crew link`.
+- **Add `fetchTask` if you can.** Tools rarely announce deleted tasks, so without it people can be nudged about a
+  ticket that no longer exists.
 - **`whoAssigned` is what makes the joke land.** Without it, every card is from "The crew". Mark automations
   `isBot: true` so they are too.
 - **Never log tokens or ticket contents.** Errors should say what failed, not echo the request.

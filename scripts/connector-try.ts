@@ -2,8 +2,8 @@
 // renders their cards to ./preview. It never changes anything in the tool.
 // Usage: npm run connector:try -- linear [how many cards, default 3]
 
-import { config as loadDotenv } from "dotenv";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { readEnv } from "../src/config.js";
 import { connectorDefinitions, createConnector, envKeys, findDefinition } from "../src/connectors/index.js";
 import { taskProblem } from "../src/connectors/kit.js";
 import { jobFor } from "../src/core/jobs.js";
@@ -12,7 +12,6 @@ import { renderJobCardPng } from "../src/render/render.js";
 import type { SlackClient } from "../src/slack/files.js";
 import { withPhoto } from "../src/slack/people.js";
 
-loadDotenv({ quiet: true });
 const [id, howMany = "3"] = process.argv.slice(2);
 const def = id ? findDefinition(id) : undefined;
 if (!def) {
@@ -23,7 +22,7 @@ if (!def) {
 const outDir = new URL("../preview/", import.meta.url);
 mkdirSync(outDir, { recursive: true });
 mkdirSync("data", { recursive: true });
-const { connector, problems } = createConnector(def, process.env, { fetch, log: console.log, dataDir: "data" });
+const { connector, problems } = createConnector(def, readEnv(), { fetch, log: console.log, dataDir: "data" });
 if (!connector) {
   console.error(`${def.name} needs these in .env (${envKeys(def).join(", ")}):\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   process.exit(1);

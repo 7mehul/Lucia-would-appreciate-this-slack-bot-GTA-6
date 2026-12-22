@@ -3,15 +3,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "@slack/bolt";
+import { createConnector } from "../src/connectors/index.js";
+import sandbox, { type Sandbox } from "../src/connectors/sandbox.js";
+import { dayIn } from "../src/core/days.js";
+import { Engine } from "../src/core/engine.js";
 import { SlackIdentity } from "../src/core/identity.js";
-import type { JobCard } from "../src/render/model.js";
+import type { JobCard, Sender } from "../src/render/model.js";
 import { closedBlocks, doneBlocks, errorBlocks, fallbackText, jobBlocks, type JobState } from "../src/slack/blocks.js";
 import { registerButtons } from "../src/slack/buttons.js";
 import { registerCommands } from "../src/slack/commands.js";
 import { SlackDelivery } from "../src/slack/delivery.js";
 import type { SlackClient } from "../src/slack/files.js";
+import { sendDemoJob } from "../src/slack/demo-jobs.js";
 import { homeView } from "../src/slack/home.js";
-import { FakeDelivery, priya, setup, task, tempDir } from "./helpers.js";
+import { withPhoto } from "../src/slack/people.js";
+import { ctxWith, fakeIdentity, FakeDelivery, priya, quiet, setup, task, tempDir } from "./helpers.js";
 import { Store } from "../src/core/store.js";
 
 const job = (over: Partial<JobCard> = {}): JobCard => ({ objective: "Fix the checkout bug", sender: { name: "Priya" }, line: "will appreciate this", detail: "Details.", meta: "ENG-1 · due tomorrow", ...over });
@@ -136,7 +142,7 @@ test("an email match beats a link, so an old wrong link can't take someone's tic
 async function pickLink(byEmail: () => Promise<string | undefined>, email?: string) {
   const { engine, store, delivery } = setup();
   const { app, handlers } = fakeApp();
-  registerCommands(app, { engine, store, delivery, identity: { slackUserByEmail: byEmail } });
+  registerCommands(app, { engine, store, delivery, identity: { slackUserByEmail: byEmail, timeZone: async () => undefined } });
   let said = "";
   await handlers.link_pick!({
     ack: async () => undefined,
@@ -183,4 +189,83 @@ test("closing a celebrated card takes the animation off", async () => {
   await new SlackDelivery(client).close(card, state({ gifFileId: "G1" }), "Newer card.");
   assert.deepEqual(updates[0]!.file_ids, []);
   assert.deepEqual(deleted, ["G1"]);
+});
+
+// ---------- People, demos and plain messages ----------
+
+test("a photo or profile that failed to load is tried again on the next card", async () => {
+  const realFetch = globalThis.fetch;
+  const answers = [() => Promise.reject(new Error("offline")), async () => new Response("", { status: 503 }), async () => new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } })];
+  let downloads = 0;
+  globalThis.fetch = (async () => answers[Math.min(downloads++, 2)]!()) as typeof fetch;
+  let lookups = 0;
+  const info = async () => {
+    lookups += 1;
+    if (lookups === 1) throw slackError("internal_error");
+    return { user: { tz: "Europe/Paris", profile: { first_name: "Pri", image_192: "https://photos.example/pri.png" } } };
+  };
+  const client = { users: { info } } as unknown as SlackClient;
+  const card: { sender: Sender } = { sender: { name: "Pri", slackUserId: "U_PHOTO_TEST" } };
+  try {
+    const got: boolean[] = [];
+    for (let i = 0; i < 5; i++) got.push(!!(await withPhoto(client, card)).sender.avatar);
+    assert.deepEqual(got, [false, false, false, true, true]); // no profile, offline, 503, there it is, remembered
+    assert.deepEqual([lookups, downloads], [2, 3]);
+    assert.equal(await new SlackIdentity(client, new Store(tempDir())).timeZone("U_PHOTO_TEST"), "Europe/Paris");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a time zone Crew doesn't know is ignored", async () => {
+  const client = { users: { info: async () => ({ user: { tz: "Mars/Olympus" } }) } } as unknown as SlackClient;
+  assert.equal(await new SlackIdentity(client, new Store(tempDir())).timeZone("U_MARS"), undefined);
+});
+
+test("/crew demo doesn't mind capitals or nonsense", async () => {
+  const client = { users: { list: async () => ({ members: [] }) } } as unknown as SlackClient;
+  const lineFor = async (scenario: string) => {
+    const delivery = new FakeDelivery();
+    await sendDemoJob(client, delivery, "U1", scenario);
+    return delivery.sent[0]!.line;
+  };
+  assert.equal(await lineFor("Overdue"), "will really appreciate this");
+  assert.equal(await lineFor("constructor"), "will appreciate this");
+});
+
+test("/crew sandbox overdue is due on the person's own yesterday", async () => {
+  const { store, delivery } = setup();
+  const zones: Record<string, string> = { U_FIRST: "Pacific/Kiritimati", U_LAST: "Etc/GMT+12" }; // always on different days
+  const { connector } = createConnector(sandbox, { CREW_SANDBOX: "on" }, ctxWith(fetch));
+  const engine = new Engine({ connectors: [connector!], store, identity: fakeIdentity, delivery, log: quiet, pollMs: 60_000 });
+  const { app, handlers } = fakeApp();
+  registerCommands(app, { engine, store, delivery, identity: { slackUserByEmail: async () => undefined, timeZone: async () => undefined } });
+  const client = { users: { info: async ({ user }: { user: string }) => ({ user: { tz: zones[user], profile: { first_name: user } } }) } };
+  const due: Array<string | undefined> = [];
+  for (const user_id of Object.keys(zones)) {
+    await handlers["/crew"]!({ command: { user_id, text: "sandbox overdue" }, client, ack: async () => undefined, respond: async () => undefined, logger: { error() {} } });
+    due.push((connector as Sandbox).list().find((t) => t.assignee?.id === user_id)?.dueAt);
+  }
+  const yesterday = (zone: string) => dayIn(Date.now() - 86_400_000, zone);
+  assert.deepEqual(due, Object.values(zones).map(yesterday));
+  assert.notEqual(due[0], due[1]);
+});
+
+test("a plain message gets one pointer to /crew help, not one after every message", async () => {
+  const { engine, store, delivery } = setup();
+  const { app, handlers } = fakeApp();
+  registerCommands(app, { engine, store, delivery, identity: { slackUserByEmail: async () => undefined, timeZone: async () => undefined } });
+  const posted: Array<{ channel: string; text: string }> = [];
+  const client = { chat: { postMessage: async (m: { channel: string; text: string }) => void posted.push(m) } };
+  const say = (event: Record<string, unknown>) => handlers.message!({ client, logger: { error() {} }, event: { channel: "D1", channel_type: "im", ...event } });
+
+  await say({ bot_id: "B1", user: "U_CREW" }); // Crew's own messages
+  await say({ subtype: "message_changed" });
+  await say({ user: "U1", channel_type: "channel" });
+  assert.equal(posted.length, 0);
+  await say({ user: "U1", text: "hello, can you help?" });
+  await say({ user: "U1", text: "thanks" });
+  await say({ user: "U2", text: "hi", channel: "D2" });
+  assert.deepEqual(posted.map((p) => p.channel), ["D1", "D2"]);
+  assert.match(posted[0]!.text, /\/crew help/);
 });

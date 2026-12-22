@@ -91,6 +91,16 @@ export default defineConnector({
         return tasks;
       },
 
+      async fetchTask(task) {
+        // Deleted issues sit in Linear's trash, which lists leave out unless asked.
+        const { issues } = await gql<{ issues: { nodes: LinearIssue[] } }>(
+          "read the issue",
+          `query Issue($id: ID!) { issues(filter: { id: { eq: $id } }, first: 1) { nodes { ${ISSUE_FIELDS} } } }`,
+          { id: task.id },
+        );
+        return issues.nodes[0] && toTask(issues.nodes[0]);
+      },
+
       async whoAssigned(task) {
         if (!task.assignee) return undefined;
         // History is newest first: the first entry that gave it to the current assignee wins.
@@ -117,13 +127,14 @@ export default defineConnector({
       },
 
       async markDone(task) {
-        const { issue } = await gql<{ issue: { state: { id: string }; team: { states: { nodes: Array<{ id: string; name: string; type: string; position: number }> } } } }>(
+        const { issue } = await gql<{ issue: { state: { id: string; type: string }; team: { states: { nodes: Array<{ id: string; name: string; type: string; position: number }> } } } }>(
           "read the workflow",
           `query States($id: String!) {
-            issue(id: $id) { state { id } team { states { nodes { id name type position } } } }
+            issue(id: $id) { state { id type } team { states { nodes { id name type position } } } }
           }`,
           { id: task.id },
         );
+        if (issue.state.type === "completed") return undefined; // someone beat Crew to it
         const completed = issue.team.states.nodes.filter((s) => s.type === "completed").sort((a, b) => a.position - b.position);
         const done = completed.find((s) => s.name.toLowerCase() === "done") ?? completed[0];
         if (!done) throw new ConnectorError(`${task.key}'s team has no completed status in Linear.`);

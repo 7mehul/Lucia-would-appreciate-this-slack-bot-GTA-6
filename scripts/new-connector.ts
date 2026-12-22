@@ -54,6 +54,9 @@ export default defineConnector({
         return items.map(toTask);
       },
 
+      // Optional: add \`async fetchTask(task)\` so Crew can tell when a task has been deleted. It returns
+      // that one task as it is now, or undefined if it's gone.
+
       // Optional, but it's what makes the joke land: who gave it to them?
       async whoAssigned(_task) {
         return undefined;

@@ -7,14 +7,15 @@ import { detailFor, metaFor, objectiveFor } from "./titles.js";
 
 export type CardKind = "assigned" | "reopened" | "overdue";
 
-export function jobFor(task: Task, sender: Sender, kind: CardKind, now = new Date()): JobCard {
-  const late = kind === "overdue" || isOverdue(task, now.getTime());
+export function jobFor(task: Task, sender: Sender, kind: CardKind, now = new Date(), zone?: string): JobCard {
+  const late = kind === "overdue" || isOverdue(task, now.getTime(), zone);
+  const objective = objectiveFor(task.title, { key: task.key });
   return {
-    objective: kind === "reopened" ? "Take another look" : objectiveFor(task.title),
+    objective: kind === "reopened" ? "Take another look" : objective,
     sender,
     line: late ? "will really appreciate this" : "will appreciate this",
-    detail: kind === "reopened" ? objectiveFor(task.title, 90) : detailFor(task),
-    meta: metaFor(task, now),
-    ...(kind === "reopened" ? { title: objectiveFor(task.title) } : {}),
+    detail: kind === "reopened" ? objectiveFor(task.title, { key: task.key, maxLength: 90 }) : detailFor(task),
+    meta: metaFor(task, now, zone),
+    ...(kind === "reopened" ? { title: objective } : {}),
   };
 }

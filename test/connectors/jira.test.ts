@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createConnector } from "../../src/connectors/index.js";
-import jira, { screenFields } from "../../src/connectors/jira.js";
+import jira, { screenFields, siteUrl, withoutOrder } from "../../src/connectors/jira.js";
 import type { Connector } from "../../src/connectors/kit.js";
 import { connectorContract } from "./contract.js";
 import { ctxWith, fakeFetch } from "../helpers.js";
@@ -10,14 +10,17 @@ import { ctxWith, fakeFetch } from "../helpers.js";
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../fixtures/jira/${name}.json`, import.meta.url), "utf8"));
 const env = { JIRA_BASE_URL: "https://acme.atlassian.net/", JIRA_EMAIL: "crew@acme.com", JIRA_API_TOKEN: "test-token" };
 
-function make(extraEnv: Record<string, string> = {}, transitionsJson?: unknown) {
+const inProgress = { status: { id: "3", name: "In Progress", statusCategory: { key: "indeterminate" } }, resolution: null as { name: string } | null };
+
+function make(extraEnv: Record<string, string> = {}, transitionsJson?: unknown, current = inProgress) {
   const f = fakeFetch([
     { match: (u) => u.endsWith("/rest/api/3/myself"), json: { accountId: "acc-crew", displayName: "Crew Bot" } },
     { match: (u, i) => u.endsWith("/rest/api/3/search/jql") && i.method === "POST", json: fixture("search") },
     { match: (u) => u.includes("/issue/ENG-142/changelog"), json: fixture("changelog") },
     { match: (u, i) => u.endsWith("/issue/ENG-142/transitions") && i.method === "POST", status: 204 },
     { match: (u) => u.endsWith("/issue/ENG-142/transitions?expand=transitions.fields"), json: transitionsJson ?? fixture("transitions") },
-    { match: (u) => u.endsWith("/issue/ENG-142?fields=status"), json: { fields: { status: { id: "3", name: "In Progress" } } } },
+    { match: (u) => u.endsWith("/issue/ENG-142?fields=status,resolution"), json: { fields: current } },
+    { match: (u) => u.includes(`/issue/${fixture("search").issues[0].id}?fields=summary,`), json: fixture("search").issues[0] },
   ]);
   const { connector, problems } = createConnector(jira, { ...env, ...extraEnv }, ctxWith(f.fetch));
   assert.deepEqual(problems, []);
@@ -115,4 +118,52 @@ test("jira: a required field Crew can't fill is explained, not guessed", () => {
   };
   assert.throws(() => screenFields("ENG-1", t), /Jira needs Root cause to move ENG-1 to "Closed"/);
   assert.deepEqual(screenFields("ENG-1", { id: "1", name: "Done", to: { id: "2", name: "Done" } }), {});
+});
+
+test("jira: Done on a ticket that's already done in Jira just works, and Undo still reopens it", async () => {
+  const onlyReopen = { transitions: [{ id: "51", name: "Reopen", to: { id: "3", name: "In Progress", statusCategory: { key: "indeterminate" } } }] };
+  const { c, calls } = make({}, onlyReopen, { status: { id: "10001", name: "Done", statusCategory: { key: "done" } }, resolution: { name: "Done" } });
+  const [t] = await c.fetchAssigned({});
+  const moves = () => calls.filter((x) => x.method === "POST" && x.url.includes("/transitions"));
+  const token = await c.markDone(t!);
+  assert.equal(moves().length, 0);
+  await c.undoDone!(t!, token);
+  assert.deepEqual(moves().at(-1)!.body, { transition: { id: "51" } });
+});
+
+test("jira: Done on a ticket that was closed as Won't Do says so", async () => {
+  const { c } = make({}, undefined, { status: { id: "6", name: "Closed", statusCategory: { key: "done" } }, resolution: { name: "Won't Do" } });
+  const [t] = await c.fetchAssigned({});
+  await assert.rejects(c.markDone(t!), /ENG-142 was already closed in Jira as "Won't Do"/);
+});
+
+test("jira: fetchTask says when a ticket is gone, and passes other errors on", async () => {
+  const answering = (status: number) => createConnector(jira, env, ctxWith((async () => new Response("{}", { status })) as typeof fetch)).connector!;
+  const t = (await make().c.fetchAssigned({}))[0]!;
+  assert.equal(await answering(404).fetchTask!(t), undefined);
+  await assert.rejects(answering(500).fetchTask!(t), /HTTP 500/);
+});
+
+test("jira: a pasted link works as the address", async () => {
+  for (const pasted of ["https://acme.atlassian.net/jira/software/projects/ENG/boards/1?view=list", "https://acme.atlassian.net/browse/ENG-1", " https://acme.atlassian.net/ "]) {
+    assert.equal(siteUrl(pasted), "https://acme.atlassian.net");
+  }
+  assert.equal(siteUrl("https://api.atlassian.com/ex/jira/1234-abcd/"), "https://api.atlassian.com/ex/jira/1234-abcd");
+  const { c } = make({ JIRA_BASE_URL: "https://acme.atlassian.net/jira/your-work" });
+  assert.equal(await c.check(), "Crew Bot");
+  assert.equal((await c.fetchAssigned({}))[0]!.url, "https://acme.atlassian.net/browse/ENG-142");
+});
+
+test("jira: a filter pasted with its ORDER BY works", async () => {
+  assert.equal(withoutOrder("project = ENG ORDER BY created DESC"), "project = ENG");
+  assert.equal(withoutOrder("project = ENG\n  order  by rank"), "project = ENG");
+  assert.equal(withoutOrder(`summary ~ "order by phone" AND project = ENG ORDER BY rank`), `summary ~ "order by phone" AND project = ENG`);
+  assert.equal(withoutOrder(`summary ~ 'say "order by"'`), `summary ~ 'say "order by"'`);
+  assert.equal(withoutOrder("ORDER BY created"), "");
+  assert.equal(withoutOrder(`"Border by" = x`), `"Border by" = x`);
+
+  const { c, calls } = make({ JIRA_JQL: "project = ENG ORDER BY created DESC" });
+  await c.fetchAssigned({});
+  const jql = (calls.at(-1)!.body as { jql: string }).jql;
+  assert.match(jql, /AND \(project = ENG\) ORDER BY updated DESC$/);
 });

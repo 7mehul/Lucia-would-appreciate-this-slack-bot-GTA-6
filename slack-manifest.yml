@@ -23,6 +23,7 @@ oauth_config:
       - chat:write
       - commands
       - files:write
+      - im:history # only its own DMs, to point people who write to it to /crew help
       - im:write
       - users:read
       - users:read.email
@@ -30,6 +31,7 @@ settings:
   event_subscriptions:
     bot_events:
       - app_home_opened
+      - message.im
   interactivity:
     is_enabled: true
   org_deploy_enabled: false

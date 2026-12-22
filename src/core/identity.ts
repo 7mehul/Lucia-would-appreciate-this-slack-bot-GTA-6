@@ -2,6 +2,8 @@
 
 import type { Person } from "../connectors/kit.js";
 import type { SlackClient } from "../slack/files.js";
+import { slackPerson } from "../slack/people.js";
+import { isTimeZone } from "./days.js";
 import type { Store } from "./store.js";
 
 export interface Identity {
@@ -9,6 +11,8 @@ export interface Identity {
   slackUserFor(connector: string, person: Person | undefined): Promise<string | undefined>;
   /** The Slack user with this email, if there is one. */
   slackUserByEmail(email: string): Promise<string | undefined>;
+  /** Their time zone from their Slack profile, like "Europe/Paris". Undefined if it isn't known. */
+  timeZone(slackUserId: string): Promise<string | undefined>;
 }
 
 const HOUR = 3_600_000;
@@ -45,5 +49,10 @@ export class SlackIdentity implements Identity {
     }
     this.byEmail.set(email, { at: Date.now(), id });
     return id;
+  }
+
+  async timeZone(slackUserId: string): Promise<string | undefined> {
+    const zone = (await slackPerson(this.client, slackUserId))?.timeZone;
+    return zone && isTimeZone(zone) ? zone : undefined;
   }
 }

@@ -115,3 +115,22 @@ test("linear: GraphQL errors become readable errors", async () => {
   );
   await assert.rejects(connector!.check(), /Linear: check the connection failed: Authentication required/);
 });
+
+test("linear: Done on an issue that's already done changes nothing", async () => {
+  const calls: string[] = [];
+  const answer = (async (_url: string, init: RequestInit) => {
+    calls.push(query(init));
+    return new Response(JSON.stringify({ data: { issue: { state: { id: "st-done", type: "completed" }, team: { states: { nodes: [{ id: "st-done", name: "Done", type: "completed", position: 1 }] } } } } }));
+  }) as unknown as typeof fetch;
+  const { connector } = createConnector(linear, { LINEAR_API_KEY: "k" }, ctxWith(answer));
+  const t = (await make().c.fetchAssigned({}))[0]!;
+  assert.equal(await connector!.markDone(t), undefined);
+  assert.equal(calls.length, 1);
+  await assert.rejects(connector!.undoDone!(t, undefined), /Reopen it in Linear/);
+});
+
+test("linear: fetchTask says when an issue is gone", async () => {
+  const empty = (async () => new Response(JSON.stringify({ data: { issues: { nodes: [] } } }))) as unknown as typeof fetch;
+  const { connector } = createConnector(linear, { LINEAR_API_KEY: "k" }, ctxWith(empty));
+  assert.equal(await connector!.fetchTask!((await make().c.fetchAssigned({}))[0]!), undefined);
+});

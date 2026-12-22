@@ -54,9 +54,10 @@ export default defineConnector({
   }),
 
   create(env, ctx) {
-    const base = env.JIRA_BASE_URL.replace(/\/+$/, "");
+    const base = siteUrl(env.JIRA_BASE_URL);
     const auth = `Basic ${Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString("base64")}`;
-    const scope = env.JIRA_JQL?.trim() ? ` AND (${env.JIRA_JQL.trim()})` : "";
+    const filter = withoutOrder(env.JIRA_JQL ?? "");
+    const scope = filter ? ` AND (${filter})` : "";
 
     const api = <T>(path: string, label: string, init: RequestInit = {}) =>
       requestJson<T>(ctx, `${base}/rest/api/3${path}`, {
@@ -104,6 +105,15 @@ export default defineConnector({
         return tasks;
       },
 
+      async fetchTask(task) {
+        try {
+          return toTask(base, await api<JiraIssue>(`/issue/${encodeURIComponent(task.id)}?fields=${FIELDS.join(",")}`, "read the issue"));
+        } catch (err) {
+          if (err instanceof ConnectorError && err.status === 404) return undefined;
+          throw err;
+        }
+      },
+
       async whoAssigned(task) {
         if (!task.assignee) return undefined;
         // The changelog is oldest first, so read its last page and walk back to the latest
@@ -126,10 +136,16 @@ export default defineConnector({
       },
 
       async markDone(task) {
-        const current = await api<{ fields: { status: { id: string; name: string } } }>(
-          `/issue/${encodeURIComponent(task.key)}?fields=status`,
+        const current = await api<{ fields: { status: { id: string; name: string; statusCategory?: { key?: string } }; resolution?: { name?: string } | null } }>(
+          `/issue/${encodeURIComponent(task.key)}?fields=status,resolution`,
           "read the status",
         );
+        // Someone beat Crew to it, and most workflows don't allow Done → Done.
+        const now = statusOf(current.fields);
+        if (now === "done") return undefined;
+        if (now === "canceled") {
+          throw new ConnectorError(`${task.key} was already closed in Jira as "${current.fields.resolution?.name ?? current.fields.status.name}".`);
+        }
         const options = await transitions(task.key);
         const wanted = env.JIRA_DONE_STATUS?.trim().toLowerCase();
         const pick =
@@ -165,6 +181,24 @@ export default defineConnector({
     };
   },
 });
+
+/** The site's address, even if someone pastes the link of a board or an issue. */
+export function siteUrl(pasted: string): string {
+  const url = new URL(pasted.trim());
+  // api.atlassian.com/ex/jira/<site id> needs its path; a site's own address never does.
+  return url.hostname === "api.atlassian.com" ? `${url.origin}${url.pathname}`.replace(/\/+$/, "") : url.origin;
+}
+
+/** Crew adds its own ORDER BY, so one copied along with a filter has to go (unless it's inside quotes). */
+export function withoutOrder(jql: string): string {
+  return jql.trim().replace(/^((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^"'])*?)\s*\border\s+by\b[\s\S]*$/i, "$1").trim();
+}
+
+/** "Done" and "Won't do" are both in Jira's done category; the names tell them apart. */
+function statusOf(f: Pick<JiraIssue["fields"], "status" | "resolution">): TaskStatus {
+  if (f.status?.statusCategory?.key !== "done") return "open";
+  return CANCELED.test(`${f.resolution?.name ?? ""} ${f.status.name ?? ""}`) ? "canceled" : "done";
+}
 
 /**
  * Many workflows put a screen on their Done transition that requires a Resolution. Crew fills that in
@@ -221,16 +255,13 @@ const PRIORITY: Record<string, Priority> = {
 
 export function toTask(base: string, issue: JiraIssue): Task {
   const f = issue.fields;
-  const category = f.status?.statusCategory?.key;
-  let status: TaskStatus = "open";
-  if (category === "done") status = CANCELED.test(`${f.resolution?.name ?? ""} ${f.status?.name ?? ""}`) ? "canceled" : "done";
   return {
     id: issue.id,
     key: issue.key,
     title: f.summary ?? issue.key,
     url: `${base}/browse/${issue.key}`,
     description: adfToText(f.description) || undefined,
-    status,
+    status: statusOf(f),
     assignee: f.assignee ? toPerson(f.assignee) : undefined,
     dueAt: f.duedate ?? undefined,
     priority: f.priority?.name ? (PRIORITY[f.priority.name.toLowerCase()] ?? "medium") : undefined,

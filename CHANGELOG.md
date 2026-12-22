@@ -3,6 +3,34 @@
 All notable changes to Crew. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Crew answers if you write to it**, with a pointer to `/crew help`. Slack apps created before this version need
+  the `im:history` scope and the `message.im` event for it
+  ([how to add them](docs/TROUBLESHOOTING.md#crew-doesnt-answer-messages)). Everything else works without them.
+- Connectors can offer `fetchTask`, so Crew can check a ticket still exists before it nudges anyone.
+
+### Fixed
+
+- **Streaks survive the weekend.** They end when a weekday goes by without a finished job, and no longer trip over
+  daylight saving time.
+- **"Due today", "overdue" and streaks go by each person's own time zone** (from their Slack profile), not the
+  server's.
+- **Deleted tickets don't get reminders.** Their card is closed instead.
+- **A ticket whose due date moves gets a new nudge** if the new date is missed too.
+- **Titles keep words that only look like ticket keys**, as in "UTF-8 names break the export" or "(Re)design the
+  homepage", and `snake_case` survives in the line below.
+- **`/crew sync` and sandbox tickets are quick** even when another sync is already running.
+- **Jira: Done works when the ticket is already done there**, and says so if it was closed as won't do.
+- **Jira: a pasted board link works as `JIRA_BASE_URL`**, and so does a `JIRA_JQL` ending in `ORDER BY`.
+- **`docker run --env-file` copes with comments and quotes in `.env`**, and optional settings can be left blank.
+- **`/crew status` recovers** when a ticket tool was down as Crew started.
+- **Names written as "Rivera, Sam"** show as Sam on cards.
+- **A profile photo that failed to load is tried again** on the next card.
+- `/crew demo Overdue` works with capitals.
+
 ## [1.0.1] - 2026-12-22
 
 Bug fixes from a thorough round of testing. Upgrading keeps your rep, streaks and links.

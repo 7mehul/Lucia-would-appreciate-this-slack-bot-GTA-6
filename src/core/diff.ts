@@ -2,6 +2,7 @@
 // Connectors never have to work this out themselves.
 
 import type { Task } from "../connectors/kit.js";
+import { dayIn } from "./days.js";
 
 export type TaskEvent = "assigned" | "reopened" | "completed" | "canceled";
 
@@ -19,11 +20,15 @@ export function diffTask(prev: Task | undefined, next: Task): TaskEvent[] {
   return events;
 }
 
-/** Due dates without a time count as due at the end of that day. */
-export function dueTime(dueAt: string): number {
-  return /^\d{4}-\d{2}-\d{2}$/.test(dueAt) ? Date.parse(`${dueAt}T23:59:59`) : Date.parse(dueAt);
+/** The day it's due where `zone` is. A due date without a time is the same day everywhere. */
+export function dueDay(dueAt: string, zone?: string): string {
+  return isDateOnly(dueAt) ? dueAt : dayIn(Date.parse(dueAt), zone);
 }
 
-export function isOverdue(task: Task, now = Date.now()): boolean {
-  return task.status === "open" && !!task.dueAt && dueTime(task.dueAt) < now;
+/** Due dates without a time run until the end of that day, wherever `zone` is. */
+export function isOverdue(task: Task, now = Date.now(), zone?: string): boolean {
+  if (task.status !== "open" || !task.dueAt) return false;
+  return isDateOnly(task.dueAt) ? task.dueAt < dayIn(now, zone) : Date.parse(task.dueAt) < now;
 }
+
+const isDateOnly = (dueAt: string) => /^\d{4}-\d{2}-\d{2}$/.test(dueAt);

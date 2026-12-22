@@ -66,6 +66,11 @@ export default defineConnector({
           .map(plain);
       },
 
+      async fetchTask(task) {
+        const t = tasks.find((x) => x.id === task.id);
+        return t && plain(t);
+      },
+
       async whoAssigned(task) {
         return tasks.find((t) => t.id === task.id)?.assignedBy;
       },

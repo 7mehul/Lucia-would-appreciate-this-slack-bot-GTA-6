@@ -38,6 +38,20 @@ reinstall the app.
 Two copies of Crew are running with the same tokens: maybe `npm run dev` on a laptop plus a server. Stop one.
 See [Run one copy per Slack app](DEPLOY.md).
 
+## Crew doesn't answer messages
+
+Crew works through its cards and `/crew`, so it isn't a chatbot. If you write to it, it points you to `/crew help`
+(once an hour at most). If it says nothing at all, your Slack app was probably created with an older manifest, which didn't
+pass messages on. Everything else works without this. To turn it on, open your app at
+[api.slack.com/apps](https://api.slack.com/apps) → **App Manifest**, add `im:history` to the bot scopes and
+`message.im` to the bot events (see [`slack-manifest.yml`](../slack-manifest.yml)), save, and reinstall the app when
+Slack asks.
+
+## The wrong day on a card, or a streak that looks off
+
+"Due today", "overdue" and streaks go by the time zone in each person's Slack profile (**Preferences → Language &
+region**). A streak ends when a whole weekday passes without a finished job; weekends off are fine.
+
 ## Tickets don't arrive
 
 1. **Is the tool connected?** `/crew status` lists each tool and its last sync. If a tool is missing, its settings

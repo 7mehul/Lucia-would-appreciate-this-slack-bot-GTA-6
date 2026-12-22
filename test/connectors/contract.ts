@@ -20,6 +20,11 @@ export function connectorContract(id: string, make: () => Connector): void {
     }
     const ids = new Set(tasks.map((t) => t.id));
     assert.equal(ids.size, tasks.length, "task ids should be unique");
+    if (c.fetchTask) {
+      const again = await c.fetchTask(tasks[0]!);
+      assert.equal(again?.id, tasks[0]!.id, "fetchTask should return the same task");
+      assert.equal(taskProblem(again), undefined);
+    }
     if (c.undoDone) assert.ok(c.markDone, "undoDone needs markDone");
   });
 }

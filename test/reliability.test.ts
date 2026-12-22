@@ -6,6 +6,7 @@ import type { Task } from "../src/connectors/kit.js";
 import { Engine } from "../src/core/engine.js";
 import type { StoredTask } from "../src/core/store.js";
 import type { JobState } from "../src/slack/blocks.js";
+import { statusLine } from "../src/slack/home.js";
 import { fakeIdentity, mehul, priya, setup, task } from "./helpers.js";
 
 const MINUTE = 60_000;
@@ -286,4 +287,121 @@ test("Slack is down when a snooze ends: the card still comes back", async () => 
   slack.fixed = true;
   await engine.poll(connector);
   assert.equal(count("resend"), 1);
+});
+
+// ---------- Reminders ----------
+
+/** A ticket that's due on 22 December, for someone in `zone`. Returns a way to sync at any moment. */
+async function dueOnThe22nd(zone?: string) {
+  const s = setup();
+  const clock = { now: new Date("2026-12-20T12:00:00Z") };
+  const identity = { ...fakeIdentity, timeZone: async () => zone };
+  const engine = new Engine({ connectors: [s.connector], store: s.store, identity, delivery: s.delivery, log: quiet, pollMs: MINUTE, now: () => clock.now });
+  await engine.poll(s.connector);
+  s.connector.set(task({ dueAt: "2026-12-22" }), priya);
+  const nudgesAt = async (at: string) => {
+    clock.now = new Date(at);
+    await engine.poll(s.connector);
+    await engine.poll(s.connector);
+    return s.delivery.sent.filter((x) => x.line === "will really appreciate this").length;
+  };
+  assert.equal(await nudgesAt("2026-12-20T12:00:00Z"), 0);
+  return { ...s, engine, clock, nudgesAt };
+}
+
+test("the overdue nudge waits for the end of their day, not the server's", async () => {
+  const california = await dueOnThe22nd("America/Los_Angeles");
+  assert.equal(await california.nudgesAt("2026-12-23T07:59:00Z"), 0); // 11:59 pm there
+  assert.equal(await california.nudgesAt("2026-12-23T08:01:00Z"), 1);
+
+  const auckland = await dueOnThe22nd("Pacific/Auckland");
+  assert.equal(await auckland.nudgesAt("2026-12-22T10:59:00Z"), 0); // 11:59 pm there
+  assert.equal(await auckland.nudgesAt("2026-12-22T11:01:00Z"), 1);
+});
+
+test("a due date that's moved gets its own nudge; moving it to another past day doesn't", async () => {
+  const { connector, nudgesAt } = await dueOnThe22nd();
+  const move = (dueAt: string) => connector.set({ ...connector.tasks.get("t1")!, dueAt });
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 1);
+  move("2026-12-21");
+  assert.equal(await nudgesAt("2026-12-24T13:00:00Z"), 1);
+  move("2026-12-28");
+  assert.equal(await nudgesAt("2026-12-24T14:00:00Z"), 1);
+  assert.equal(await nudgesAt("2026-12-30T12:00:00Z"), 2);
+});
+
+test("a deleted ticket gets no reminder: its card is closed instead, once", async () => {
+  const { connector, delivery, nudgesAt, store } = await dueOnThe22nd();
+  connector.tasks.delete("t1");
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 0);
+  assert.deepEqual(delivery.sent.filter((x) => x.kind === "close").map((x) => x.note), ["This ticket isn't in Fake any more."]);
+  assert.equal(store.task("fake", "t1")!.task.status, "canceled");
+});
+
+test("a deleted ticket doesn't come back from a snooze", async () => {
+  const { connector, engine, entry, clock, count } = await withCard();
+  await engine.snoozeFromSlack(stateOf(entry), entry.card!, new Date(Date.now() + 60 * MINUTE));
+  connector.tasks.delete("t1");
+  clock.offset = 61 * MINUTE;
+  await engine.wakeSnoozed(connector);
+  assert.equal(count("resend"), 0);
+  assert.equal(count("close"), 1);
+});
+
+test("if the tool can't say whether a ticket still exists, the reminder goes out anyway", async () => {
+  const { connector, nudgesAt } = await dueOnThe22nd();
+  connector.fetchTask = async () => { throw new Error("HTTP 500"); };
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 1);
+});
+
+// ---------- Syncing and status ----------
+
+test("a sync asked for during another one still finds what was just added", async () => {
+  const { connector, delivery, engine } = setup();
+  await engine.poll(connector);
+  connector.set(task({ id: "a", key: "ENG-1" }), priya);
+  const real = delivery.sendJob.bind(delivery);
+  delivery.sendJob = async (...args) => (await sleep(20), real(...args));
+  let polls = 0;
+  const fetchAssigned = connector.fetchAssigned.bind(connector);
+  connector.fetchAssigned = async (opts) => ((polls += 1), fetchAssigned(opts));
+
+  const first = engine.syncNow("fake");
+  await sleep(5);
+  connector.set(task({ id: "b", key: "ENG-2" }), priya);
+  await Promise.all([engine.syncNow("fake"), engine.syncNow("fake"), engine.syncNow("fake")]);
+  await first;
+  assert.equal(delivery.sent.length, 2);
+  assert.equal(polls, 2, "people asking at the same time share one extra sync");
+});
+
+test("status recovers when the ticket tool was down as Crew started", async () => {
+  const { connector, engine } = setup();
+  connector.check = async () => { throw new Error("network down"); };
+  const fetchAssigned = connector.fetchAssigned.bind(connector);
+  connector.fetchAssigned = async () => { throw new Error("network down"); };
+  await engine.start();
+  await sleep(5);
+  assert.match(statusLine(engine.statuses()[0]!), /:warning:.*network down/);
+
+  connector.fetchAssigned = fetchAssigned;
+  await engine.syncNow("fake");
+  assert.match(statusLine(engine.statuses()[0]!), /large_green_circle.*: connected, last synced/);
+  connector.check = async () => "tester";
+  await engine.syncNow("fake");
+  assert.match(statusLine(engine.statuses()[0]!), /connected as tester, last synced/);
+  engine.stop();
+});
+
+test("a nudge that couldn't be sent is dropped if the due date moves in the meantime", async () => {
+  const { connector, delivery, nudgesAt } = await dueOnThe22nd();
+  const sendJob = delivery.sendJob.bind(delivery);
+  let tries = 0;
+  delivery.sendJob = async () => { tries += 1; throw new Error("Slack is down"); };
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 0);
+  assert.ok(tries > 0);
+  delivery.sendJob = sendJob;
+  connector.set({ ...connector.tasks.get("t1")!, dueAt: "2026-12-28" });
+  assert.equal(await nudgesAt("2026-12-24T14:00:00Z"), 0);
+  assert.equal(await nudgesAt("2026-12-30T12:00:00Z"), 1);
 });

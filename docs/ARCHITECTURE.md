@@ -30,6 +30,7 @@ src/
     sender.ts       Who the card is from: a teammate, Future you, or The crew
     jobs.ts         Task → job card; titles.ts tidies titles, descriptions and due dates
     players.ts      Rep, levels and streaks
+    days.ts         What day it is where someone lives, for due dates and streaks
     done.ts         Job card → done card
   slack/
     delivery.ts     Sends, celebrates, restores and closes cards in Slack
@@ -100,7 +101,7 @@ Names are first names only, to keep the rhythm of the line.
 ## Connectors and syncing
 
 Every ticket tool plugs in behind one small interface ([`src/connectors/kit.ts`](../src/connectors/kit.ts)):
-`fetchAssigned`, `markDone`, and optionally `whoAssigned`, `undoDone` and `searchPeople`. The
+`fetchAssigned`, `markDone`, and optionally `fetchTask`, `whoAssigned`, `undoDone` and `searchPeople`. The
 [connector guide](CONNECTORS.md) walks through writing one.
 
 The engine ([`src/core/engine.ts`](../src/core/engine.ts)) is the same for every tool:
@@ -109,7 +110,7 @@ The engine ([`src/core/engine.ts`](../src/core/engine.ts)) is the same for every
 2. **Every `POLL_SECONDS` (60 by default):** fetch tasks updated since the last sync (with two minutes of overlap),
    check each against `taskSchema`, and compare it with what was stored. `diffTask` turns that into events:
    *assigned* (new, or a new assignee), *completed*, *canceled* or *reopened*. Open tasks that passed their due
-   date get one "really" nudge.
+   date get one "really" nudge, and another if the date is moved and missed again.
 3. **Events become cards.** The assignee is matched to Slack (email, then `/crew link`). `whoAssigned` picks the
    sender, the card is rendered and DMed, and the message's channel and timestamp are stored so later events can
    update that same message.
@@ -122,6 +123,14 @@ The engine ([`src/core/engine.ts`](../src/core/engine.ts)) is the same for every
    the next sync look back to the same point, so a real change isn't missed.
 7. **Snooze** is a time stored with the ticket. Crew posts the card again when it's due, unless the ticket was
    finished, cancelled or reassigned by then. (Demo jobs aren't stored, so Slack schedules those.)
+
+8. **Deleted tickets are noticed late, on purpose.** Tools leave them out of the list without a word. So before Crew
+   nudges someone or brings back a snoozed card, it asks for that one ticket (`fetchTask`), and closes the card if
+   it's gone.
+
+**Days belong to people, not to the server.** "Due today", "overdue" and streaks use the time zone in the person's
+Slack profile (`days.ts`), and the server's if Slack doesn't say. A streak grows on each day with a finished job, and
+ends when a whole weekday goes by without one. Weekends off don't count against it.
 
 Failures back off exponentially (up to 10 minutes) per connector, and `/crew status` shows the last error.
 

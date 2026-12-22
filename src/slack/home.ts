@@ -20,22 +20,22 @@ const context = (text: string): KnownBlock => ({ type: "context", elements: [{ t
 
 export function statusLine(s: ConnectorStatus): string {
   if (s.error) return `:warning: *${s.name}*: ${esc(s.error)}`;
-  if (!s.connectedAs) return `:hourglass_flowing_sand: *${s.name}*: connecting…`;
+  if (!s.connectedAs && !s.lastPollAt) return `:hourglass_flowing_sand: *${s.name}*: connecting…`;
   const synced = s.lastPollAt ? `, last synced ${slackTime(new Date(s.lastPollAt))}` : ", first sync running";
-  return `:large_green_circle: *${s.name}*: connected as ${esc(s.connectedAs)}${synced}`;
+  return `:large_green_circle: *${s.name}*: connected${s.connectedAs ? ` as ${esc(s.connectedAs)}` : ""}${synced}`;
 }
 
 type Stats = Pick<Player, "rep" | "jobsDone" | "streakDays" | "lastDoneDay">;
 
 /** "150 · level 1 · 1 job done · 1-day streak", or a nudge before the first one. */
-export function repLine(p: Stats, now = new Date()): string {
+export function repLine(p: Stats, now = new Date(), zone?: string): string {
   if (!p.jobsDone && !p.rep) return "*Your rep:* none yet. Finish a job to get your first +♥.";
   const jobs = `${p.jobsDone} job${p.jobsDone === 1 ? "" : "s"} done`;
-  const streak = currentStreak(p, now);
+  const streak = currentStreak(p, now, zone);
   return `*Your rep:* ${p.rep} · level ${levelFor(p.rep)} · ${jobs}${streak ? ` · ${streak}-day streak` : ""}`;
 }
 
-export function homeView(statuses: ConnectorStatus[], links: string[], player?: Stats): View {
+export function homeView(statuses: ConnectorStatus[], links: string[], player?: Stats, zone?: string): View {
   const tools = statuses.filter((s) => s.id !== "sandbox");
   const sandbox = statuses.some((s) => s.id === "sandbox");
   const blocks: KnownBlock[] = [
@@ -44,7 +44,7 @@ export function homeView(statuses: ConnectorStatus[], links: string[], player?: 
       "Your tickets, delivered like a job from the crew. When a ticket lands on you, the person who assigned it " +
         "*will appreciate this*. Finish it and you get the +♥.",
     ),
-    ...(player ? [mrkdwn(repLine(player))] : []),
+    ...(player ? [mrkdwn(repLine(player, new Date(), zone))] : []),
     { type: "divider" },
   ];
 

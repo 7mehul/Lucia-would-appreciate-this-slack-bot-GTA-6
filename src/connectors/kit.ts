@@ -66,6 +66,13 @@ export interface Connector {
   fetchAssigned(opts: { since?: Date }): Promise<Task[]>;
 
   /**
+   * The task as it is right now, or undefined if it's been deleted (or Crew can't see it any
+   * more). Optional: tools don't announce deleted tickets, so Crew checks with this before it
+   * reminds anyone about one.
+   */
+  fetchTask?(task: Task): Promise<Task | undefined>;
+
+  /**
    * Who assigned the task to its current assignee. Optional: without it, or when it returns
    * undefined, the card says "The crew will appreciate this".
    */
