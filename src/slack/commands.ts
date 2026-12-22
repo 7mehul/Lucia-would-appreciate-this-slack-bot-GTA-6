@@ -4,7 +4,9 @@ import type { App, BlockAction, ButtonAction, RespondFn } from "@slack/bolt";
 import type { Person } from "../connectors/kit.js";
 import { isSandbox } from "../connectors/sandbox.js";
 import type { Delivery, Engine } from "../core/engine.js";
+import type { Identity } from "../core/identity.js";
 import type { Store } from "../core/store.js";
+import { esc } from "./blocks.js";
 import { describe } from "./buttons.js";
 import { sendDemoJob } from "./demo-jobs.js";
 import type { SlackClient } from "./files.js";
@@ -35,10 +37,11 @@ interface Deps {
   engine: Engine;
   store: Store;
   delivery: Delivery;
+  identity: Pick<Identity, "slackUserByEmail">;
 }
 
 export function registerCommands(app: App, deps: Deps): void {
-  const { engine, store, delivery } = deps;
+  const { engine, store, delivery, identity } = deps;
 
   const publishHome = (client: SlackClient, userId: string) =>
     client.views.publish({ user_id: userId, view: homeView(engine.statuses(), store.linksFor(userId), store.player(userId)) });
@@ -92,25 +95,39 @@ export function registerCommands(app: App, deps: Deps): void {
       }
     } catch (err) {
       logger.error(`/crew ${text} failed`, err);
-      await say(`That didn't work: ${describe(err)}`).catch(() => undefined);
+      await say(`That didn't work: ${esc(describe(err))}`).catch(() => undefined);
     }
   });
 
   // "That's me" on a /crew link result.
-  app.action("link_pick", async ({ ack, body, respond }) => {
+  app.action("link_pick", async ({ ack, body, respond, logger }) => {
     await ack();
     const b = body as BlockAction;
     const value = (b.actions[0] as ButtonAction | undefined)?.value;
     if (!value) return;
-    const pick = JSON.parse(value) as { c: string; id: string; name: string };
+    const pick = JSON.parse(value) as { c: string; id: string; name: string; email?: string };
     const tool = engine.connector(pick.c)?.name ?? pick.c;
+    // If Slack knows whose email that is, it's settled: nobody else can claim their tickets.
+    let match: string | undefined;
+    try {
+      match = pick.email ? await identity.slackUserByEmail(pick.email) : undefined;
+    } catch (err) {
+      logger.error("Couldn't check who has that email", err);
+      await respond({ replace_original: true, text: "Slack couldn't check that account just now. Try `/crew link` again in a minute." });
+      return;
+    }
+    if (match && match !== b.user.id) {
+      await respond({ replace_original: true, text: `${esc(pick.name)} in ${tool} has the same email as <@${match}>, so those tickets go to them. You can only link an account that's yours.` });
+      return;
+    }
     const owner = store.link(pick.c, pick.id);
     if (owner && owner !== b.user.id) {
-      await respond({ replace_original: true, text: `${pick.name} in ${tool} is already linked to <@${owner}>. They can run \`/crew unlink ${pick.c}\` first.` });
+      await respond({ replace_original: true, text: `${esc(pick.name)} in ${tool} is already linked to <@${owner}>. They can run \`/crew unlink ${pick.c}\` first.` });
       return;
     }
     store.setLink(pick.c, pick.id, b.user.id);
-    await respond({ replace_original: true, text: `Linked: you're *${pick.name}* in ${tool}. New tickets assigned to them will come to you here.` });
+    logger.info(`${b.user.id} linked themselves to ${pick.name} in ${tool}.`);
+    await respond({ replace_original: true, text: `Linked: you're *${esc(pick.name)}* in ${tool}. New tickets assigned to them will come to you here.` });
   });
 }
 
@@ -144,18 +161,18 @@ async function link(engine: Engine, store: Store, userId: string, query: string,
       const mine = store.link(c.id, p.id) === userId;
       return {
         type: "section" as const,
-        text: { type: "mrkdwn" as const, text: `*${p.name}* in ${c.name}${p.email ? ` · ${p.email}` : ""}${mine ? " · linked to you" : ""}` },
+        text: { type: "mrkdwn" as const, text: `*${esc(p.name)}* in ${c.name}${p.email ? ` · ${esc(p.email)}` : ""}${mine ? " · linked to you" : ""}` },
         accessory: {
           type: "button" as const,
           action_id: "link_pick",
           text: { type: "plain_text" as const, text: "That's me" },
-          value: JSON.stringify({ c: c.id, id: p.id, name: p.name }),
+          value: JSON.stringify({ c: c.id, id: p.id, name: p.name, email: p.email }),
         },
       };
     }),
   );
   if (!blocks.length) {
-    await respond({ response_type: "ephemeral", text: `Nobody in ${tools.map((c) => c.name).join(" or ")} matches "${query}".` });
+    await respond({ response_type: "ephemeral", text: `Nobody in ${tools.map((c) => c.name).join(" or ")} matches "${esc(query)}".` });
     return;
   }
   await respond({ response_type: "ephemeral", text: "Which one is you?", blocks: [{ type: "section", text: { type: "mrkdwn", text: "Which one is you?" } }, ...blocks] });
@@ -188,7 +205,7 @@ async function sandbox(engine: Engine, client: SlackClient, userId: string, arg:
   const assign = async (assignedBy: Person | undefined, extra: { dueAt?: string } = {}) => {
     const t = sbx.add({ title, assignee: you, assignedBy, description: "A pretend ticket from the Crew sandbox.", ...extra });
     await engine.syncNow("sandbox");
-    const from = !assignedBy ? "" : assignedBy.id === you.id ? " from yourself" : assignedBy.isBot ? " from an automation" : ` from ${assignedBy.name}`;
+    const from = !assignedBy ? "" : assignedBy.id === you.id ? " from yourself" : assignedBy.isBot ? " from an automation" : ` from ${esc(assignedBy.name)}`;
     await say(`Assigned *${t.key}* to you${from}. Your card is in your DM with Crew.`);
   };
   const change = async (status: "done" | "canceled" | "open", said: string) => {
@@ -219,7 +236,7 @@ async function sandbox(engine: Engine, client: SlackClient, userId: string, arg:
       return change("open", "is open again");
     case "list": {
       const tasks = sbx.list();
-      return void (await say(tasks.length ? tasks.map((t) => `${t.key} · ${t.status} · ${t.title}`).join("\n") : "No sandbox tickets yet. Try `/crew sandbox new`."));
+      return void (await say(tasks.length ? tasks.map((t) => `${t.key} · ${t.status} · ${esc(t.title)}`).join("\n") : "No sandbox tickets yet. Try `/crew sandbox new`."));
     }
     default:
       return void (await say(SANDBOX_HELP));

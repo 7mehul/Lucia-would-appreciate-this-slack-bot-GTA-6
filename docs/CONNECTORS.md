@@ -102,8 +102,12 @@ one to read first.
 Crew matches people in a ticket tool to Slack by **email**. When that fails (different emails, or a tool that hides
 them), people type `/crew link their-name` once and pick themselves from the list. `/crew unlink jira` undoes it.
 
-Links work on trust: anyone in your Slack workspace can claim an account that isn't linked yet (they'd then get that
-person's ticket cards). An account that's already linked can't be claimed by someone else.
+An email match always wins: if someone in Slack has the same email as an account, nobody else can claim it, and an
+older link to it is ignored. An account that's already linked can't be claimed by someone else either.
+
+What's left works on trust. If the tool hides a person's email, or nobody in Slack has it, Crew can't tell whose
+account it is, so anyone in your Slack workspace can claim it and would then get its cards. Every new link is written
+to the log.
 
 ## Write your own
 

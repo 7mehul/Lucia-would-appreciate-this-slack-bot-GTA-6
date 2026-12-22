@@ -4,7 +4,8 @@
 import type { Task } from "../connectors/kit.js";
 import { dueTime } from "./diff.js";
 
-const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu;
+// Emoji, and the invisible bits that go with them: skin tones, flag letters, joiners.
+const EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}\u{E0020}-\u{E007F}]/gu;
 
 /** "[BE] ENG-142: checkout 504 on slow 3G 🔥" → "Checkout 504 on slow 3G" */
 export function objectiveFor(title: string, maxLength = 44): string {

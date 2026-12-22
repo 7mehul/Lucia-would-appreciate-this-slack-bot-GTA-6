@@ -1,14 +1,19 @@
-// Who is this person in Slack? Checks /crew link first, then matches by email.
+// Who is this person in Slack? Matches by email first, then by /crew link.
 
 import type { Person } from "../connectors/kit.js";
 import type { SlackClient } from "../slack/files.js";
 import type { Store } from "./store.js";
 
 export interface Identity {
+  /** Undefined if they aren't in Slack. Throws if Slack couldn't say, so the caller can try again. */
   slackUserFor(connector: string, person: Person | undefined): Promise<string | undefined>;
+  /** The Slack user with this email, if there is one. */
+  slackUserByEmail(email: string): Promise<string | undefined>;
 }
 
 const HOUR = 3_600_000;
+/** Slack's ways of saying "nobody has that email". Any other error means "ask again later". */
+const NOBODY = new Set(["users_not_found", "invalid_arguments"]);
 
 export class SlackIdentity implements Identity {
   private readonly byEmail = new Map<string, { at: number; id?: string }>();
@@ -21,11 +26,13 @@ export class SlackIdentity implements Identity {
   async slackUserFor(connector: string, person: Person | undefined): Promise<string | undefined> {
     if (!person) return undefined;
     if (person.slackUserId) return person.slackUserId;
-    const linked = this.store.link(connector, person.id);
-    if (linked) return linked;
-    if (!person.email) return undefined;
+    // Email wins over a link, so nobody can point someone else's tickets at themselves.
+    const byEmail = person.email ? await this.slackUserByEmail(person.email) : undefined;
+    return byEmail ?? this.store.link(connector, person.id);
+  }
 
-    const email = person.email.toLowerCase();
+  async slackUserByEmail(address: string): Promise<string | undefined> {
+    const email = address.toLowerCase();
     const hit = this.byEmail.get(email);
     // Remember matches for an hour and misses for ten minutes.
     if (hit && Date.now() - hit.at < (hit.id ? HOUR : HOUR / 6)) return hit.id;
@@ -33,8 +40,8 @@ export class SlackIdentity implements Identity {
     try {
       const res = await this.client.users.lookupByEmail({ email });
       if (res.user && !res.user.deleted && !res.user.is_bot) id = res.user.id;
-    } catch {
-      id = undefined; // users_not_found, or the email isn't visible to us
+    } catch (err) {
+      if (!NOBODY.has((err as { data?: { error?: string } }).data?.error ?? "")) throw err;
     }
     this.byEmail.set(email, { at: Date.now(), id });
     return id;

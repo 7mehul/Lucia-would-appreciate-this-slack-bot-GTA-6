@@ -3,6 +3,27 @@
 All notable changes to Crew. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Cards aren't lost when Slack has a hiccup.** Crew writes down what it still has to tell Slack and keeps trying
+  for a day, across restarts too.
+- **Finished tickets no longer come back as "Take another look"** when Done is clicked during a sync, or while
+  Jira's search is still catching up.
+- **Undo on an old card can't take rep twice** after the ticket was reopened in Jira or Linear.
+- **Snoozed cards keep up with the ticket.** If it's finished, cancelled or reassigned in the meantime, the card
+  doesn't come back.
+- **Small servers don't run out of memory** when several people finish tickets at once. Cards are drawn one at a
+  time, without freezing the bot, and much faster.
+- **A damaged state file no longer wipes everyone's rep.** Crew sets it aside and goes back to a daily backup.
+- **`/crew link` can't be used to receive someone else's tickets** when their email is known: an email match in
+  Slack always wins.
+- **Ticket titles are shown as plain text in Slack**, so `<!channel>` in a title is just text.
+- **Polish, Vietnamese, Russian, Greek and other Latin, Cyrillic and Greek text** is drawn properly on cards. For
+  other scripts (Japanese, Arabic, Hindi…) the card shows the ticket key and the message has the words.
+- Long titles, names and project names no longer spill out of the card, and emoji no longer leave empty boxes.
+
 ## [1.0.0] - 2026-12-20
 
 The first release you can run for a team.

@@ -2,7 +2,7 @@ import type { types } from "@slack/bolt";
 import type { ConnectorStatus } from "../core/engine.js";
 import { currentStreak, levelFor } from "../core/players.js";
 import type { Player } from "../core/store.js";
-import { slackTime } from "./blocks.js";
+import { esc, slackTime } from "./blocks.js";
 
 type KnownBlock = types.KnownBlock;
 type View = types.View;
@@ -19,10 +19,10 @@ const mrkdwn = (text: string): KnownBlock => ({ type: "section", text: { type: "
 const context = (text: string): KnownBlock => ({ type: "context", elements: [{ type: "mrkdwn", text }] });
 
 export function statusLine(s: ConnectorStatus): string {
-  if (s.error) return `:warning: *${s.name}*: ${s.error}`;
+  if (s.error) return `:warning: *${s.name}*: ${esc(s.error)}`;
   if (!s.connectedAs) return `:hourglass_flowing_sand: *${s.name}*: connecting…`;
   const synced = s.lastPollAt ? `, last synced ${slackTime(new Date(s.lastPollAt))}` : ", first sync running";
-  return `:large_green_circle: *${s.name}*: connected as ${s.connectedAs}${synced}`;
+  return `:large_green_circle: *${s.name}*: connected as ${esc(s.connectedAs)}${synced}`;
 }
 
 type Stats = Pick<Player, "rep" | "jobsDone" | "streakDays" | "lastDoneDay">;

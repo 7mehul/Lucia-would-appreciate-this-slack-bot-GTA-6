@@ -1,10 +1,14 @@
 // Crew's memory: one small JSON file. A team has hundreds of open tickets, not millions,
 // so a file is plenty, and self-hosters get nothing extra to install or back up.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Person, Task } from "../connectors/kit.js";
 import type { JobCard } from "../render/model.js";
+import type { TaskEvent } from "./diff.js";
+
+/** Something Crew tells Slack about a ticket. */
+export type PendingEvent = TaskEvent | "overdue" | "snoozed";
 
 export interface SentCard {
   channel: string;
@@ -30,6 +34,12 @@ export interface StoredTask {
   notified: { assigned?: boolean; overdue?: boolean };
   /** Set while (or once) the +♥ has been given, so it's never given twice. */
   celebrated?: boolean;
+  /** News that hasn't reached Slack yet. Crew keeps trying (see Engine.deliver). */
+  pending?: { event: PendingEvent; since: string; tries: number; retryAt: string };
+  /** When Done or Undo was last clicked in Slack, to tell old news from the tool apart. */
+  changedAt?: string;
+  /** Snoozed: when the card comes back. */
+  snoozedUntil?: string;
 }
 
 export interface Player {
@@ -51,19 +61,73 @@ interface State {
 
 const empty = (): State => ({ version: 1, connectors: {}, tasks: {}, links: {}, players: {} });
 
+const DAY = 86_400_000;
+
+/** Reads a state file: undefined if there isn't one, an error if it's damaged or unreadable. */
+function read(file: string): State | undefined {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+  const isRecord = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
+  let state: State | undefined;
+  try {
+    state = JSON.parse(text) as State;
+  } catch {
+    state = undefined;
+  }
+  if (!isRecord(state)) throw new DamagedFile();
+  const full = { ...empty(), ...state };
+  if (![full.connectors, full.tasks, full.links, full.players].every(isRecord)) throw new DamagedFile();
+  return full;
+}
+
+class DamagedFile extends Error {}
+
 export class Store {
   private state: State;
   private readonly file: string;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(dir: string) {
+  private readonly backup: string;
+  private backedUpAt = 0;
+
+  constructor(
+    dir: string,
+    private readonly warn: (message: string) => void = () => undefined,
+  ) {
     mkdirSync(dir, { recursive: true });
     this.file = join(dir, "crew-state.json");
+    this.backup = join(dir, "crew-state.backup.json");
+    this.state = this.load();
+  }
+
+  /**
+   * A damaged file is never overwritten: it's set aside, and Crew carries on from the daily
+   * backup. A file Crew isn't allowed to read stops it, since starting empty would wipe it.
+   */
+  private load(): State {
     try {
-      this.state = { ...empty(), ...(JSON.parse(readFileSync(this.file, "utf8")) as State) };
-    } catch {
-      this.state = empty();
+      return read(this.file) ?? empty();
+    } catch (err) {
+      if (!(err instanceof DamagedFile)) throw err;
     }
+    const aside = this.file.replace(/\.json$/, `.damaged-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    renameSync(this.file, aside);
+    let saved: State | undefined;
+    try {
+      saved = read(this.backup);
+    } catch {
+      saved = undefined;
+    }
+    this.warn(
+      `crew-state.json was damaged, so Crew kept it as ${aside} and ` +
+        (saved ? "went back to its last daily backup. Rep earned since then may be missing." : "started fresh, because there was no backup. Rep and links start from zero."),
+    );
+    return saved ?? empty();
   }
 
   static taskKey(connector: string, taskId: string): string {
@@ -82,6 +146,10 @@ export class Store {
     this.state.tasks[Store.taskKey(entry.connector, entry.task.id)] = entry;
     this.save();
     return entry;
+  }
+
+  tasksOf(connector: string): StoredTask[] {
+    return Object.values(this.state.tasks).filter((t) => t.connector === connector);
   }
 
   openTasks(): StoredTask[] {
@@ -125,7 +193,7 @@ export class Store {
 
   /** Forgets finished tasks after 30 days so the file doesn't grow forever. */
   prune(now = Date.now()): void {
-    const cutoff = now - 30 * 86_400_000;
+    const cutoff = now - 30 * DAY;
     for (const [key, t] of Object.entries(this.state.tasks)) {
       if (t.task.status !== "open" && Date.parse(t.task.updatedAt) < cutoff) delete this.state.tasks[key];
     }
@@ -134,16 +202,33 @@ export class Store {
   /** Saves soon (batched), so a burst of changes is one write. */
   save(): void {
     if (this.timer) return;
-    this.timer = setTimeout(() => this.flush(), 200);
+    this.timer = setTimeout(() => {
+      try {
+        this.flush();
+      } catch (err) {
+        // A full disk, say. Everything is still in memory, and the next change tries again.
+        this.warn(`Couldn't save crew-state.json. ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }, 200);
     this.timer.unref?.();
   }
 
-  /** Writes now. Writes to a temp file first, so a crash never leaves a half-written file. */
+  /** Writes now. Writes to a temp file first, so a crash or power cut never leaves a half-written file. */
   flush(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.state, null, 1));
+    const fd = openSync(tmp, "w");
+    try {
+      writeFileSync(fd, JSON.stringify(this.state, null, 1));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, this.file);
+    if (Date.now() - this.backedUpAt > DAY) {
+      copyFileSync(this.file, this.backup);
+      this.backedUpAt = Date.now();
+    }
   }
 }

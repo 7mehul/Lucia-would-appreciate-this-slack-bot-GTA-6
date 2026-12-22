@@ -1,4 +1,5 @@
 import type { types } from "@slack/bolt";
+import { needsText } from "../render/legible.js";
 import { titleOf, type JobCard } from "../render/model.js";
 
 type KnownBlock = types.KnownBlock;
@@ -49,27 +50,60 @@ function freshId(prefix: string): string {
 
 const plain = (text: string) => ({ type: "plain_text" as const, text });
 
+/**
+ * Makes words from outside (titles, names, error messages) safe to put in a Slack message.
+ * Without this, a ticket called "Fix <!channel>" would mention the whole channel.
+ */
+export function esc(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * Words from a ticket, shown exactly as written. Slack has no way to escape *bold*, ~struck~,
+ * _italic_ or `code`, so those marks become their lookalikes. (An _ inside a word, as in
+ * snake_case, does nothing in Slack and stays.)
+ */
+function literal(text: string): string {
+  return esc(text)
+    .replace(/\*/g, "∗")
+    .replace(/~/g, "∼")
+    .replace(/`/g, "ˋ")
+    .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, (marks) => "ˍ".repeat(marks.length));
+}
+
+const bold = (text: string) => `*${literal(text)}*`;
+const strike = (text: string) => `~${literal(text)}~`;
+
+/** `verbatim` stops Slack from turning a plain "@here" or "#general" into a real one. */
+const words = (text: string) => ({ type: "mrkdwn" as const, text, verbatim: true });
+
 export function fallbackText(job: JobCard): string {
-  return `${job.sender.name} ${job.line}: ${job.objective}`;
+  return esc(`${job.sender.name} ${job.line}: ${job.objective}`);
 }
 
 export function cardAltText(job: JobCard): string {
   return `${job.objective.toUpperCase()}. ${job.sender.name} ${job.line}. ${job.detail} ${job.meta}`;
 }
 
-function cardImage(state: JobState): KnownBlock {
-  return {
+/** The card, plus its words if it's in a script the card's fonts can't draw (Slack can). */
+function cardBlocks(state: JobState): KnownBlock[] {
+  const { job } = state;
+  const image: KnownBlock = {
     type: "image",
     block_id: freshId("card"),
     // Without a title Slack labels the image with just its file size.
-    title: plain(`New job · ${state.job.meta.split(" · ")[0] ?? "Crew"}`),
+    title: plain(`New job · ${job.meta.split(" · ")[0] ?? "Crew"}`),
     slack_file: { id: state.cardFileId },
-    alt_text: cardAltText(state.job),
+    alt_text: cardAltText(job),
   };
+  if (!needsText(job)) return [image];
+  const text = `${bold(job.objective)}\n${literal(`${job.sender.name} ${job.line}.`)}\n${literal(job.detail)}`;
+  return [image, { type: "section", block_id: freshId("words"), text: words(text) }];
 }
 
+/** `text` may use Slack formatting, so anything from outside has to go through `esc` first. */
 function note(text: string): KnownBlock {
-  return { type: "context", block_id: freshId("note"), elements: [{ type: "mrkdwn", text }] };
+  return { type: "context", block_id: freshId("note"), elements: [words(text)] };
 }
 
 /** Slack's date formatting, shown in each reader's own time zone. */
@@ -78,10 +112,10 @@ export function slackTime(date: Date): string {
   return `<!date^${unix}^{time}|${date.toISOString()}>`;
 }
 
-export function jobBlocks(state: JobState): KnownBlock[] {
+function cardWithButtons(state: JobState): KnownBlock[] {
   const value = stateValue(state);
   return [
-    cardImage(state),
+    ...cardBlocks(state),
     {
       type: "actions",
       block_id: freshId("actions"),
@@ -91,13 +125,19 @@ export function jobBlocks(state: JobState): KnownBlock[] {
         { type: "button", action_id: "job_open", text: plain(state.task ? `Open in ${state.task.tool}` : "Open ticket"), url: state.url },
       ],
     },
+  ];
+}
+
+export function jobBlocks(state: JobState): KnownBlock[] {
+  return [
+    ...cardWithButtons(state),
     note(state.demo ? "Demo job. Nothing in any ticket tool changes." : `Done marks it done in ${state.task?.tool ?? "the tracker"} too.`),
   ];
 }
 
 /** Shown while the +♥ animation renders, so the click feels instant. */
 export function workingBlocks(state: JobState): KnownBlock[] {
-  return [cardImage(state), note("Marking it done…")];
+  return [...cardBlocks(state), note("Marking it done…")];
 }
 
 /**
@@ -111,7 +151,7 @@ export function doneBlocks(state: JobState, thanks: string, at: Date, opts: { ca
   const section: KnownBlock = {
     type: "section",
     block_id: freshId("done"),
-    text: { type: "mrkdwn", text: `:white_check_mark: *${titleOf(state.job)}* is done. ${sentence}` },
+    text: words(`:white_check_mark: ${bold(titleOf(state.job))} is done. ${literal(sentence)}`),
     ...(canUndo ? { accessory: { type: "button", action_id: "job_undo", text: plain("Undo"), value: stateValue(state) } } : {}),
   };
   const where = opts.where ? ` ${opts.where}` : "";
@@ -121,15 +161,15 @@ export function doneBlocks(state: JobState, thanks: string, at: Date, opts: { ca
 /** The job went away without being done (won't do, reassigned…): no +♥, just a quiet note. */
 export function closedBlocks(state: JobState, why: string): KnownBlock[] {
   return [
-    { type: "section", block_id: freshId("closed"), text: { type: "mrkdwn", text: `~${titleOf(state.job)}~` } },
-    note(why),
+    { type: "section", block_id: freshId("closed"), text: words(strike(titleOf(state.job))) },
+    note(esc(why)),
   ];
 }
 
 export function snoozedBlocks(state: JobState, until: Date): KnownBlock[] {
-  return [cardImage(state), note(`Snoozed. It'll come back at ${slackTime(until)}.`)];
+  return [...cardBlocks(state), note(`Snoozed. It'll come back at ${slackTime(until)}.`)];
 }
 
 export function errorBlocks(state: JobState, message: string): KnownBlock[] {
-  return [...jobBlocks(state).slice(0, 2), note(`Something went wrong: ${message}`)];
+  return [...cardWithButtons(state), note(`Something went wrong: ${esc(message)}`)];
 }

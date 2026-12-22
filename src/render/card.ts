@@ -1,4 +1,5 @@
 import { box, h, type El, type Style } from "./h.js";
+import { TEXT_FONT, TITLE_FONT } from "./fonts.js";
 import type { DoneCard, JobCard, Sender } from "./model.js";
 import { personaSvg } from "./personas.js";
 import { CARD_HEIGHT, CARD_WIDTH, theme } from "./theme.js";
@@ -49,7 +50,7 @@ function avatar(s: Sender, size: number): El {
       alignItems: "center",
       justifyContent: "center",
       color: theme.text,
-      fontFamily: "Inter",
+      fontFamily: TEXT_FONT,
       fontWeight: 600,
       fontSize: Math.round(size * 0.34),
     },
@@ -66,6 +67,19 @@ function titleSize(title: string): number {
   return 33;
 }
 
+/** Keeps text to so many lines, ending in "…". With these limits the tallest card still fits its panel. */
+const atMost = (lines: number): Style => ({ display: "block", lineClamp: lines, wordBreak: "break-word" });
+
+/** Long names are cut, so "will appreciate this" always fits after them. */
+function shortName(name: string): string {
+  return name.length > 14 ? `${name.slice(0, 13).trimEnd()}…` : name;
+}
+
+/** Greek capitals drop their accents; other languages keep them. */
+function capitals(text: string): string {
+  return /\p{Script=Greek}/u.test(text) ? text.toLocaleUpperCase("el") : text.toUpperCase();
+}
+
 function stripe(): El {
   const band = (width: number, color: string) => box({ width, height: CARD_HEIGHT, background: color });
   return box(
@@ -79,7 +93,7 @@ function stripe(): El {
 function plusHeart(style: Style = {}): El {
   return box(
     { alignItems: "center", ...style },
-    h("div", { style: { fontFamily: "Inter", fontWeight: 600, fontSize: 22, color: theme.coral, marginTop: -12, marginRight: 1 } }, "+"),
+    h("div", { style: { fontFamily: TEXT_FONT, fontWeight: 600, fontSize: 22, color: theme.coral, marginTop: -12, marginRight: 1 } }, "+"),
     heart(30, theme.coral),
   );
 }
@@ -96,14 +110,14 @@ function frame(...children: El[]): El {
       padding: "28px 36px 28px 52px",
       background: theme.panel,
       color: theme.text,
-      fontFamily: "Inter",
+      fontFamily: TEXT_FONT,
     },
     ...children,
   );
 }
 
 function titleRow(m: JobCard, titleColor: string, extra?: El): El {
-  const title = m.objective.toUpperCase();
+  const title = capitals(m.objective);
   return box(
     { alignItems: "center" },
     avatar(m.sender, 76),
@@ -111,11 +125,13 @@ function titleRow(m: JobCard, titleColor: string, extra?: El): El {
       "div",
       {
         style: {
+          ...atMost(2),
           marginLeft: 20,
           flex: 1,
-          fontFamily: "Anton",
+          fontFamily: TITLE_FONT,
           fontSize: titleSize(title),
-          lineHeight: 1.05,
+          // Accents on capitals (Ö, Ł, Ễ) need a little more room between lines.
+          lineHeight: /^[\x20-\x7e…]*$/.test(title) ? 1.05 : 1.2,
           letterSpacing: 0.5,
           color: titleColor,
         },
@@ -134,10 +150,10 @@ export function jobCard(m: JobCard): El {
     box(
       { alignItems: "center", marginTop: 22 },
       plusHeart(),
-      h("div", { style: { marginLeft: 12, fontSize: 27, fontWeight: 500 } }, `${m.sender.name} ${m.line}`),
+      h("div", { style: { ...atMost(1), marginLeft: 12, flex: 1, fontSize: 27, fontWeight: 500 } }, `${shortName(m.sender.name)} ${m.line}`),
     ),
-    h("div", { style: { marginTop: 12, fontSize: 22, lineHeight: 1.35, color: theme.detail } }, m.detail),
-    h("div", { style: { marginTop: 10, fontSize: 17, color: theme.meta } }, m.meta),
+    h("div", { style: { ...atMost(2), marginTop: 12, fontSize: 22, lineHeight: 1.35, color: theme.detail } }, m.detail),
+    h("div", { style: { ...atMost(1), marginTop: 10, fontSize: 17, color: theme.meta } }, m.meta),
   );
 }
 
@@ -213,15 +229,15 @@ export function doneFrame(m: DoneCard, f: number): El {
       plusHeart({ transform: `scale(${popScale(f, 0) || 0.01})` }),
       h(
         "div",
-        { style: { marginLeft: 12, fontSize: 27, fontWeight: 500, opacity: thanksIn, transform: `translateX(${(1 - thanksIn) * 12}px)` } },
-        `${m.sender.name} ${m.thanks}`,
+        { style: { ...atMost(2), marginLeft: 12, flex: 1, fontSize: 27, fontWeight: 500, opacity: thanksIn, transform: `translateX(${(1 - thanksIn) * 12}px)` } },
+        `${shortName(m.sender.name)} ${m.thanks}`,
       ),
     ),
     box(
       { alignItems: "baseline", marginTop: 14, opacity: repIn, transform: `translateY(${(1 - repIn) * 10}px)` },
-      h("div", { style: { fontFamily: "Anton", fontSize: 32, letterSpacing: 0.5, color: theme.amber } }, `+${repCount} REP`),
+      h("div", { style: { fontFamily: TITLE_FONT, fontSize: 32, letterSpacing: 0.5, color: theme.amber } }, `+${repCount} REP`),
       h("div", { style: { marginLeft: 16, fontSize: 18, color: theme.meta } }, `Level ${m.level} · ${m.streakDays}-day streak`),
     ),
-    h("div", { style: { marginTop: 10, fontSize: 17, color: theme.meta } }, m.meta),
+    h("div", { style: { ...atMost(1), marginTop: 10, fontSize: 17, color: theme.meta } }, m.meta),
   );
 }

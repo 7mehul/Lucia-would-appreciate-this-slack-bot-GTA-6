@@ -8,9 +8,9 @@ import { diffTask, isOverdue } from "./diff.js";
 import { doneCardFor } from "./done.js";
 import type { Identity } from "./identity.js";
 import { jobFor, type CardKind } from "./jobs.js";
-import { awardRep, levelFor, revokeRep } from "./players.js";
+import { awardRep, levelFor, revokeRep, type Award } from "./players.js";
 import { senderFor } from "./sender.js";
-import type { SentCard, Store, StoredTask } from "./store.js";
+import type { PendingEvent, SentCard, Store, StoredTask } from "./store.js";
 
 /** How cards reach people. Slack in production, a fake in tests. */
 export interface Delivery {
@@ -20,6 +20,10 @@ export interface Delivery {
   restore(card: SentCard, state: JobState): Promise<void>;
   /** Strikes the card through with a short note ("Closed in Jira without being done."). */
   close(card: SentCard, state: JobState, note: string): Promise<void>;
+  /** Puts the card to sleep: "Snoozed. It'll come back at 3:00". */
+  snooze(card: SentCard, state: JobState, until: Date): Promise<void>;
+  /** Posts a card again as a new message (when a snooze ends). */
+  resend(card: SentCard, state: JobState): Promise<SentCard>;
 }
 
 export interface Logger {
@@ -49,11 +53,25 @@ export interface EngineDeps {
 
 const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** How long a tool's search may keep showing the old status after Done or Undo in Slack. */
+const CATCH_UP = 5 * MINUTE;
+/** How long to keep trying to get a card through to Slack. */
+const KEEP_TRYING = 24 * HOUR;
+/** How often to look for snoozed cards that are due back. */
+const SNOOZE_CHECK = 10_000;
+
 export class Engine {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly status = new Map<string, ConnectorStatus>();
   private readonly failures = new Map<string, number>();
   private readonly running = new Map<string, Promise<void>>();
+  /** The last piece of work per connector, so syncs and returning snoozes take turns. */
+  private readonly turns = new Map<string, Promise<unknown>>();
+  /** Tickets being marked done (or undone) from Slack right now. */
+  private readonly changing = new Set<StoredTask>();
+  private snoozeTimer: NodeJS.Timeout | undefined;
   private stopped = false;
 
   constructor(private readonly deps: EngineDeps) {
@@ -85,10 +103,12 @@ export class Engine {
       }
       this.schedule(c, 0);
     }
+    this.watchSnoozes();
   }
 
   stop(): void {
     this.stopped = true;
+    clearTimeout(this.snoozeTimer);
     for (const t of this.timers.values()) clearTimeout(t);
     this.deps.store.flush();
   }
@@ -125,8 +145,14 @@ export class Engine {
   private sync(c: Connector): Promise<void> {
     const running = this.running.get(c.id);
     if (running) return running;
-    const p = this.poll(c).finally(() => this.running.delete(c.id));
+    const p = this.inTurn(c, () => this.poll(c)).finally(() => this.running.delete(c.id));
     this.running.set(c.id, p);
+    return p;
+  }
+
+  private inTurn<T>(c: Connector, work: () => Promise<T>): Promise<T> {
+    const p = (this.turns.get(c.id) ?? Promise.resolve()).then(work);
+    this.turns.set(c.id, p.catch(() => undefined));
     return p;
   }
 
@@ -140,9 +166,11 @@ export class Engine {
     const startedAt = this.now();
     const firstSync = !meta.synced || !meta.lastPollAt;
     // Overlap a little, in case the tool's clock or indexing lags.
-    const since = firstSync ? undefined : new Date(Date.parse(meta.lastPollAt!) - 2 * 60_000);
+    const since = firstSync ? undefined : new Date(Date.parse(meta.lastPollAt!) - 2 * MINUTE);
 
     const tasks = await c.fetchAssigned({ since });
+    const tried = new Set<StoredTask>();
+    let caughtUp = true;
     for (const task of tasks) {
       const problem = taskProblem(task);
       if (problem) {
@@ -150,28 +178,38 @@ export class Engine {
         continue;
       }
       try {
-        await this.handle(c, task, firstSync);
+        if (!(await this.handle(c, task, { firstSync, startedAt, tried }))) caughtUp = false;
       } catch (err) {
+        caughtUp = false;
         this.deps.log.error(`${c.name} ${task.key}: ${describe(err)}`);
       }
     }
-    if (!firstSync) await this.checkOverdue(c);
+    if (!firstSync) {
+      await this.retryPending(c, tried);
+      await this.checkOverdue(c);
+    }
 
     meta.synced = true;
-    meta.lastPollAt = startedAt.toISOString();
+    // If something was left for later, the next sync looks back to the same point (an hour at most).
+    meta.lastPollAt =
+      caughtUp || firstSync
+        ? startedAt.toISOString()
+        : new Date(Math.max(Date.parse(meta.lastPollAt!), startedAt.getTime() - HOUR)).toISOString();
     store.prune(startedAt.getTime());
     store.save();
-    this.status.get(c.id)!.lastPollAt = meta.lastPollAt;
+    this.status.get(c.id)!.lastPollAt = startedAt.toISOString();
     if (firstSync) this.deps.log.info(`${c.name}: first sync done. ${tasks.length} open assigned tasks; new ones will get cards.`);
   }
 
-  private async handle(c: Connector, task: Task, firstSync: boolean): Promise<void> {
+  /** Takes in one task from the tool. Returns false if it has to wait for the next sync. */
+  private async handle(c: Connector, task: Task, sync: { firstSync: boolean; startedAt: Date; tried: Set<StoredTask> }): Promise<boolean> {
     const { store } = this.deps;
     // Update the stored entry in place, so a Done click being handled at the same time sees
     // the same object.
     const existing = store.task(c.id, task.id);
     // Unassigned tasks only matter if Crew already knew them (they were just unassigned).
-    if (!existing && !task.assignee) return;
+    if (!existing && !task.assignee) return true;
+    if (existing && this.isBehind(existing, task, sync.startedAt)) return false;
     const prev = existing?.task;
     const entry = existing ?? store.putTask({ connector: c.id, task, notified: {} });
     const oldCard = entry.card && entry.job ? { card: entry.card, job: entry.job } : undefined;
@@ -181,13 +219,23 @@ export class Engine {
     if (prev?.status === "done" && task.status !== "done") await this.takeBackRep(c, entry, prev, task);
     entry.task = task;
     if (reassigned) {
-      Object.assign(entry, { notified: {}, assignedBy: undefined, card: undefined, job: undefined, celebrated: false, rep: undefined, repTo: undefined });
+      Object.assign(entry, {
+        notified: {},
+        assignedBy: undefined,
+        card: undefined,
+        job: undefined,
+        celebrated: false,
+        rep: undefined,
+        repTo: undefined,
+        pending: undefined,
+        snoozedUntil: undefined,
+      });
     }
     store.save();
 
-    if (firstSync) {
+    if (sync.firstSync) {
       entry.notified = { assigned: true, overdue: isOverdue(task, this.now().getTime()) };
-      return;
+      return true;
     }
     if (reassigned && oldCard && prev?.status === "open") {
       const who = task.assignee ? `Reassigned to ${task.assignee.name}` : "Unassigned";
@@ -196,10 +244,67 @@ export class Engine {
         .catch((err: unknown) => this.deps.log.warn(`${c.name} ${task.key}: couldn't update the old card. ${describe(err)}`));
     }
     for (const event of diffTask(prev, task)) {
-      if (event === "assigned") await this.sendCard(c, entry, "assigned");
-      else if (event === "reopened") await this.sendCard(c, entry, "reopened");
-      else if (event === "completed") await this.completedInTool(c, entry);
+      sync.tried.add(entry);
+      await this.deliver(c, entry, event);
+    }
+    return true;
+  }
+
+  /**
+   * Is the tool still telling us how things were before a Done or Undo click? That happens when
+   * the click lands in the middle of a sync, and because Jira's search takes a moment to catch
+   * up. Believing it would "reopen" a ticket somebody just finished.
+   */
+  private isBehind(entry: StoredTask, task: Task, syncStartedAt: Date): boolean {
+    if (this.changing.has(entry)) return true;
+    if (!entry.changedAt || task.status === entry.task.status) return false;
+    const changedAt = Date.parse(entry.changedAt);
+    if (syncStartedAt.getTime() < changedAt) return true;
+    return Date.parse(task.updatedAt) < changedAt && this.now().getTime() - changedAt < CATCH_UP;
+  }
+
+  /**
+   * Tells Slack about one event. It's written down first and crossed off once it worked, so a
+   * Slack hiccup (or a restart) means "a bit later" rather than "never".
+   */
+  private async deliver(c: Connector, entry: StoredTask, event: PendingEvent): Promise<void> {
+    const { store, log } = this.deps;
+    const now = this.now().getTime();
+    const before = entry.pending?.event === event ? entry.pending : undefined;
+    const pending = { event, since: before?.since ?? new Date(now).toISOString(), tries: (before?.tries ?? 0) + 1, retryAt: new Date(now).toISOString() };
+    entry.pending = pending;
+    store.save();
+    try {
+      if (event === "completed") await this.completedInTool(c, entry, pending.tries > 1);
       else if (event === "canceled") await this.canceledInTool(c, entry);
+      else if (event === "snoozed") await this.sendAgain(c, entry);
+      else await this.sendCard(c, entry, event);
+      if (entry.pending === pending) entry.pending = undefined;
+    } catch (err) {
+      const what = `${c.name} ${entry.task.key}: couldn't update Slack (${event}). ${describe(err)}`;
+      if (now - Date.parse(pending.since) >= KEEP_TRYING) {
+        entry.pending = undefined;
+        if (event === "overdue") entry.notified.overdue = true;
+        log.error(`${what} Giving up after a day.`);
+      } else {
+        // Next sync, then after 1, 3, 7, 15 and (from then on) 30 minutes.
+        const wait = Math.min(2 ** (pending.tries - 1) - 1, 30) * MINUTE;
+        pending.retryAt = new Date(now + wait).toISOString();
+        log.warn(`${what} Crew will try again.`);
+      }
+    }
+    store.save();
+  }
+
+  /** Has another go at whatever didn't get through to Slack. */
+  private async retryPending(c: Connector, tried: Set<StoredTask>): Promise<void> {
+    const now = this.now().getTime();
+    for (const entry of this.deps.store.tasksOf(c.id)) {
+      const p = entry.pending;
+      if (!p || tried.has(entry) || this.changing.has(entry) || Date.parse(p.retryAt) > now) continue;
+      const status = p.event === "completed" ? "done" : p.event === "canceled" ? "canceled" : "open";
+      if (entry.task.status === status) await this.deliver(c, entry, p.event);
+      else entry.pending = undefined; // things moved on
     }
   }
 
@@ -207,12 +312,37 @@ export class Engine {
     const now = this.now().getTime();
     for (const entry of this.deps.store.openTasks()) {
       if (entry.connector !== c.id || entry.notified.overdue || !isOverdue(entry.task, now)) continue;
-      try {
-        await this.sendCard(c, entry, "overdue");
-      } catch (err) {
-        this.deps.log.error(`${c.name} ${entry.task.key}: ${describe(err)}`);
-      }
+      // A card is already on its way, or they asked for some peace: it'll say it's late when it lands.
+      if (entry.pending || entry.snoozedUntil) continue;
+      await this.deliver(c, entry, "overdue");
     }
+  }
+
+  // ---------- Snooze ----------
+
+  private watchSnoozes(): void {
+    this.snoozeTimer = setTimeout(async () => {
+      await Promise.all(this.deps.connectors.map((c) => this.inTurn(c, () => this.wakeSnoozed(c)).catch((err: unknown) => this.deps.log.error(`${c.name}: ${describe(err)}`))));
+      if (!this.stopped) this.watchSnoozes();
+    }, SNOOZE_CHECK);
+    this.snoozeTimer.unref?.();
+  }
+
+  /** Brings back snoozed cards whose time is up, unless the ticket was finished meanwhile. */
+  async wakeSnoozed(c: Connector): Promise<void> {
+    const now = this.now().getTime();
+    for (const entry of this.deps.store.openTasks()) {
+      if (entry.connector !== c.id || !entry.snoozedUntil || Date.parse(entry.snoozedUntil) > now) continue;
+      entry.snoozedUntil = undefined;
+      const late = !entry.notified.overdue && isOverdue(entry.task, now);
+      await this.deliver(c, entry, late ? "overdue" : "snoozed");
+    }
+  }
+
+  private async sendAgain(c: Connector, entry: StoredTask): Promise<void> {
+    if (!entry.card || !entry.job) return;
+    entry.card = await this.deps.delivery.resend(entry.card, this.stateFor(c, entry, entry.card, entry.job));
+    this.deps.log.info(`${c.name} ${entry.task.key}: the snoozed card is back.`);
   }
 
   private ref(c: Connector, task: Task): TaskRef {
@@ -234,13 +364,15 @@ export class Engine {
         return undefined;
       });
     }
-    const assignedBySlack = await identity.slackUserFor(c.id, entry.assignedBy);
+    // Only for their photo, so a failed lookup isn't worth holding the card back for.
+    const assignedBySlack = await identity.slackUserFor(c.id, entry.assignedBy).catch(() => undefined);
     const sender = senderFor({ assignee: task.assignee, assigneeSlack: to, assignedBy: entry.assignedBy, assignedBySlack });
     const now = this.now();
     const job = jobFor(task, sender, kind, now);
 
     entry.card = await delivery.sendJob(to, job, { url: task.url, task: this.ref(c, task) });
     entry.job = job;
+    entry.snoozedUntil = undefined;
     entry.notified.assigned = true;
     // A card for a task that's already late counts as the overdue nudge too.
     if (isOverdue(task, now.getTime())) entry.notified.overdue = true;
@@ -254,16 +386,29 @@ export class Engine {
   }
 
   /** Finished in the tool itself: celebrate on the card we sent. */
-  private async completedInTool(c: Connector, entry: StoredTask): Promise<void> {
-    if (entry.celebrated || !entry.card || !entry.job) return;
-    const to = await this.deps.identity.slackUserFor(c.id, entry.task.assignee);
-    if (!to) return;
-    entry.celebrated = true;
-    const award = awardRep(this.deps.store, to, entry.task.priority, this.now());
-    Object.assign(entry, { rep: award.rep, repTo: to });
-    this.deps.store.save();
+  private async completedInTool(c: Connector, entry: StoredTask, again: boolean): Promise<void> {
+    const { store, identity, delivery } = this.deps;
+    entry.snoozedUntil = undefined;
+    if (!entry.card || !entry.job || (entry.celebrated && !again)) return;
+    let award: Award;
+    if (entry.celebrated && entry.repTo) {
+      award = this.awardShown(entry, entry.repTo); // the rep was given; only the card is missing
+    } else {
+      const to = await identity.slackUserFor(c.id, entry.task.assignee);
+      if (!to) return;
+      entry.celebrated = true;
+      award = awardRep(store, to, entry.task.priority, this.now());
+      Object.assign(entry, { rep: award.rep, repTo: to });
+      store.save();
+    }
     const state = { ...this.stateFor(c, entry, entry.card, entry.job), rep: award.rep };
-    await this.deps.delivery.celebrate(entry.card, state, doneCardFor(entry.job, award), { canUndo: false, where: `in ${c.name}` });
+    await delivery.celebrate(entry.card, state, doneCardFor(entry.job, award), { canUndo: false, where: `in ${c.name}` });
+  }
+
+  /** What a ticket already earned, for drawing its +♥ again. */
+  private awardShown(entry: StoredTask, userId: string): Award {
+    const p = this.deps.store.player(userId);
+    return { rep: entry.rep ?? 0, level: levelFor(p.rep), streakDays: p.streakDays };
   }
 
   /** Takes back the rep a ticket earned, from whoever earned it. */
@@ -278,6 +423,7 @@ export class Engine {
   }
 
   private async canceledInTool(c: Connector, entry: StoredTask): Promise<void> {
+    entry.snoozedUntil = undefined;
     if (entry.celebrated || !entry.card || !entry.job) return;
     await this.deps.delivery.close(entry.card, this.stateFor(c, entry, entry.card, entry.job), `Closed in ${c.name} without being done. No +♥ this time.`);
   }
@@ -292,8 +438,8 @@ export class Engine {
 
     if (entry.celebrated && entry.task.status === "done") {
       // Already finished (in the tool, or a retry after a hiccup): just show the +♥ again.
-      const p = store.player(userId);
-      const award = { rep: entry.rep ?? 0, level: levelFor(p.rep), streakDays: p.streakDays };
+      entry.pending = undefined;
+      const award = this.awardShown(entry, userId);
       await delivery.celebrate(card, { ...state, rep: entry.rep }, doneCardFor(state.job, award), { canUndo: false, where: `in ${c.name}` });
       return;
     }
@@ -302,13 +448,12 @@ export class Engine {
     store.save();
     let undo: string | undefined;
     try {
-      undo = await c.markDone(entry.task);
+      undo = await this.change(entry, "done", () => c.markDone(entry.task));
     } catch (err) {
       entry.celebrated = false;
       store.save();
       throw err;
     }
-    entry.task = { ...entry.task, status: "done", updatedAt: this.now().toISOString() };
     const award = awardRep(store, userId, entry.task.priority, this.now());
     Object.assign(entry, { rep: award.rep, repTo: userId, card, job: state.job });
     store.save();
@@ -321,12 +466,41 @@ export class Engine {
     const { store, delivery } = this.deps;
     const { c, entry } = this.lookup(state);
     if (!c.undoDone) throw new Error(`Undo isn't supported for ${c.name}. Reopen it there.`);
-    await c.undoDone(entry.task, state.undo);
-    if (state.rep) revokeRep(store, userId, state.rep);
-    entry.task = { ...entry.task, status: "open", updatedAt: this.now().toISOString() };
-    Object.assign(entry, { celebrated: false, rep: undefined, repTo: undefined });
+
+    // The ticket has moved on since this card said "done", so leave it (and its rep) alone.
+    if (entry.card && entry.card.ts !== card.ts) return delivery.close(card, state, "This ticket has a newer card, so this one is closed.");
+    if (entry.task.status === "canceled") return delivery.close(card, state, `Closed in ${c.name} without being done.`);
+    if (entry.task.status === "done") {
+      await this.change(entry, "open", () => c.undoDone!(entry.task, state.undo));
+      // Go by what the ticket earned, not by what the button remembers: it may be out of date.
+      if (entry.rep) revokeRep(store, entry.repTo ?? userId, entry.rep);
+    }
+    Object.assign(entry, { card, job: state.job, celebrated: false, rep: undefined, repTo: undefined, pending: undefined });
     store.save();
     await delivery.restore(card, state);
+  }
+
+  /** Snooze on a real ticket: Crew brings the card back itself, so it can tell if it's done by then. */
+  async snoozeFromSlack(state: JobState, card: SentCard, until: Date): Promise<void> {
+    const { c, entry } = this.lookup(state);
+    if (entry.task.status !== "open") throw new Error(`This ticket isn't open in ${c.name} any more.`);
+    await this.deps.delivery.snooze(card, state, until);
+    Object.assign(entry, { card, job: state.job, snoozedUntil: until.toISOString() });
+    this.deps.store.save();
+  }
+
+  /** Changes a ticket in the tool, and remembers when, so older news about it is ignored. */
+  private async change<T>(entry: StoredTask, status: "open" | "done", work: () => Promise<T>): Promise<T> {
+    const changedAt = this.now().toISOString();
+    this.changing.add(entry);
+    try {
+      const result = await work();
+      entry.task = { ...entry.task, status, updatedAt: this.now().toISOString() };
+      Object.assign(entry, { changedAt, pending: undefined, snoozedUntil: undefined });
+      return result;
+    } finally {
+      this.changing.delete(entry);
+    }
   }
 
   private lookup(state: JobState): { c: Connector; entry: StoredTask } {

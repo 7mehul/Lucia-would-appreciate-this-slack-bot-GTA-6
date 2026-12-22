@@ -9,8 +9,10 @@ import {
   cardAltText,
   closedBlocks,
   doneBlocks,
+  esc,
   fallbackText,
   jobBlocks,
+  snoozedBlocks,
   workingBlocks,
   type JobState,
   type TaskRef,
@@ -29,11 +31,30 @@ export class SlackDelivery implements Delivery {
     // Posting right away always fails once or twice while Slack processes the image, and Slack's
     // library logs each of those as an ERROR. Waiting first keeps the log clean; the retry stays.
     await waitForPreview();
+    try {
+      return await this.post(to, state);
+    } catch (err) {
+      // Crew will try again with a new upload, so don't leave this one behind.
+      await this.client.files.delete({ file: cardFileId }).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  private async post(channel: string, state: JobState): Promise<SentCard> {
     const res = await withFileRetry(() =>
-      this.client.chat.postMessage({ channel: to, text: fallbackText(job), blocks: jobBlocks(state) }),
+      this.client.chat.postMessage({ channel, text: fallbackText(state.job), blocks: jobBlocks(state) }),
     );
     if (!res.channel || !res.ts) throw new Error("Slack didn't say where the message went");
-    return { channel: res.channel, ts: res.ts, cardFileId };
+    return { channel: res.channel, ts: res.ts, cardFileId: state.cardFileId };
+  }
+
+  async snooze(card: SentCard, state: JobState, until: Date): Promise<void> {
+    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: fallbackText(state.job), blocks: snoozedBlocks(state, until) });
+  }
+
+  /** The same card again, as a new message so it gets noticed. */
+  resend(card: SentCard, state: JobState): Promise<SentCard> {
+    return this.post(card.channel, state);
   }
 
   /** "Marking it done…", so the click feels instant. */
@@ -57,7 +78,7 @@ export class SlackDelivery implements Delivery {
         this.client.chat.update({
           channel: card.channel,
           ts: card.ts,
-          text: `Job done: ${title}`,
+          text: esc(`Job done: ${title}`),
           blocks: doneBlocks(doneState, thanks, new Date(), opts),
           file_ids: [gifFileId],
         }),
@@ -80,6 +101,10 @@ export class SlackDelivery implements Delivery {
 
   /** The job went away without being done. */
   async close(card: SentCard, state: JobState, note: string): Promise<void> {
-    await this.client.chat.update({ channel: card.channel, ts: card.ts, text: `${note} ${titleOf(state.job)}`, blocks: closedBlocks(state, note) });
+    const message = { channel: card.channel, ts: card.ts, text: esc(`${note} ${titleOf(state.job)}`), blocks: closedBlocks(state, note) };
+    if (!state.gifFileId) return void (await this.client.chat.update(message));
+    // It was celebrated before, so take the +♥ off again.
+    await this.client.chat.update({ ...message, file_ids: [] });
+    await this.client.files.delete({ file: state.gifFileId }).catch(() => undefined);
   }
 }

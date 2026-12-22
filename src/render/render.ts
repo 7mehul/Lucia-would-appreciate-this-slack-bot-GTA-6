@@ -4,9 +4,25 @@ import satori from "satori";
 import { DONE_FRAMES, DONE_FRAME_MS, doneFrame, jobCard } from "./card.js";
 import { fonts } from "./fonts.js";
 import type { El } from "./h.js";
+import { legible } from "./legible.js";
 import { mapLayer, waypoint } from "./map.js";
 import type { DoneCard, JobCard } from "./model.js";
 import { CANVAS_HEIGHT, CANVAS_WIDTH, CARD_HEIGHT, CARD_WIDTH, PANEL_X, PANEL_Y, SCALE } from "./theme.js";
+
+/**
+ * Drawing is heavy work, so pictures take turns: however many tickets are finished at once, Crew
+ * needs the memory for one. In between, it lets go of the CPU so clicks in Slack get answered
+ * (Slack only waits 3 seconds), and so the memory of what's been drawn can be freed.
+ */
+let lastInLine: Promise<unknown> = Promise.resolve();
+
+function inTurn<T>(draw: () => Promise<T>): Promise<T> {
+  const p = lastInLine.then(breathe).then(draw);
+  lastInLine = p.catch(() => undefined);
+  return p;
+}
+
+const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** The card panel on its own, laid out by Satori. */
 async function panelSvg(el: El): Promise<string> {
@@ -40,11 +56,16 @@ function compose(map: string, panel: string): string {
 }
 
 function rasterize(svg: string, scale: number) {
-  return new Resvg(svg, { fitTo: { mode: "zoom", value: scale } }).render();
+  // Satori has already turned the text into shapes. Looking through the computer's fonts for every
+  // picture would be the slowest part of drawing it.
+  return new Resvg(svg, { fitTo: { mode: "zoom", value: scale }, font: { loadSystemFonts: false } }).render();
 }
 
-export async function renderJobCardPng(m: JobCard, scale = SCALE): Promise<Buffer> {
-  return rasterize(compose(backdrop(m), await panelSvg(jobCard(m))), scale).asPng();
+export function renderJobCardPng(job: JobCard, scale = SCALE): Promise<Buffer> {
+  return inTurn(async () => {
+    const m = await legible(job);
+    return rasterize(compose(backdrop(m), await panelSvg(jobCard(m))), scale).asPng();
+  });
 }
 
 /** The final, resting frame of the completion animation as a PNG. */
@@ -53,8 +74,11 @@ export async function renderDoneCardPng(m: DoneCard): Promise<Buffer> {
 }
 
 /** One frame of the completion animation as a PNG (for previews and debugging). */
-export async function renderDoneFramePng(m: DoneCard, f: number): Promise<Buffer> {
-  return rasterize(compose(backdrop(m), await panelSvg(doneFrame(m, f))), SCALE).asPng();
+export function renderDoneFramePng(done: DoneCard, f: number): Promise<Buffer> {
+  return inTurn(async () => {
+    const m = await legible(done);
+    return rasterize(compose(backdrop(m), await panelSvg(doneFrame(m, f))), SCALE).asPng();
+  });
 }
 
 /**
@@ -65,7 +89,11 @@ export async function renderDoneFramePng(m: DoneCard, f: number): Promise<Buffer
  * changed (the rest are transparent and show the previous frame). One shared palette keeps
  * colours stable between frames. That keeps the GIF about as small as it was without the map.
  */
-export async function renderDoneGif(m: DoneCard, opts: { scale?: number; loop?: boolean } = {}): Promise<Buffer> {
+export function renderDoneGif(done: DoneCard, opts: { scale?: number; loop?: boolean } = {}): Promise<Buffer> {
+  return inTurn(async () => drawDoneGif(await legible(done), opts));
+}
+
+async function drawDoneGif(m: DoneCard, opts: { scale?: number; loop?: boolean }): Promise<Buffer> {
   const { GIFEncoder, quantize, applyPalette } = gifenc;
   const scale = opts.scale ?? SCALE;
   const steps: Array<{ panel: El; delay: number }> = [];
@@ -80,9 +108,9 @@ export async function renderDoneGif(m: DoneCard, opts: { scale?: number; loop?: 
   const back = rasterize(`${svgOpen}${backLayer(backdrop(m))}</svg>`, scale);
   const { width, height } = back;
   const backPx = back.pixels;
-  const frames: Uint8Array[] = [];
-  for (const step of steps) {
-    const front = rasterize(`${svgOpen}${frontLayer(await panelSvg(step.panel))}</svg>`, scale).pixels;
+  const draw = async (f: number): Promise<Uint8Array> => {
+    await breathe();
+    const front = rasterize(`${svgOpen}${frontLayer(await panelSvg(steps[f]!.panel))}</svg>`, scale).pixels;
     const out = new Uint8Array(backPx.length);
     for (let i = 0; i < out.length; i += 4) {
       const keep = 255 - front[i + 3]!;
@@ -91,24 +119,28 @@ export async function renderDoneGif(m: DoneCard, opts: { scale?: number; loop?: 
       out[i + 2] = front[i + 2]! + ((backPx[i + 2]! * keep + 127) / 255) | 0;
       out[i + 3] = 255;
     }
-    frames.push(out);
-  }
+    return out;
+  };
 
   // Build the palette from a few frames that between them hold every colour, and keep the
-  // last slot free to mean "transparent".
-  const n = frames.length;
+  // last slot free to mean "transparent". Only those few are kept; the rest are drawn as they're needed.
+  const n = steps.length;
   const picks = [0, Math.floor(n / 3), Math.floor(n / 2), n - 1];
-  const sample = new Uint8Array(picks.length * frames[0]!.length);
-  picks.forEach((f, i) => sample.set(frames[f]!, i * frames[0]!.length));
+  const drawn = new Map<number, Uint8Array>();
+  for (const f of picks) drawn.set(f, await draw(f));
+  const sample = new Uint8Array(picks.length * backPx.length);
+  picks.forEach((f, i) => sample.set(drawn.get(f)!, i * backPx.length));
+  await breathe();
   const palette = quantize(sample, 255);
   const transparentIndex = palette.length;
   palette.push([255, 0, 255]);
 
   const encoder = GIFEncoder();
   let previous: Uint8Array | undefined;
-  frames.forEach((rgba, i) => {
-    const delay = steps[i]!.delay;
-    const index = applyPalette(rgba, palette);
+  for (let i = 0; i < n; i++) {
+    const { delay } = steps[i]!;
+    const index = applyPalette(drawn.get(i) ?? (await draw(i)), palette);
+    drawn.delete(i);
     if (!previous) {
       encoder.writeFrame(index, width, height, { palette, delay, repeat: opts.loop ? 0 : -1 });
     } else {
@@ -118,7 +150,7 @@ export async function renderDoneGif(m: DoneCard, opts: { scale?: number; loop?: 
       encoder.writeFrame(delta, width, height, { delay, transparent: true, transparentIndex, dispose: 1 });
     }
     previous = index;
-  });
+  }
   encoder.finish();
   return Buffer.from(encoder.bytes());
 }

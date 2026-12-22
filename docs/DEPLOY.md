@@ -4,8 +4,8 @@
 
 - **No ports, no public URL.** Slack connects over Socket Mode (an outbound WebSocket), and ticket tools are polled.
   It runs behind any firewall, on a home server, a $5 VPS or any platform that runs a background worker.
-- **One small folder of state.** Everything Crew remembers lives in `DATA_DIR` (`crew-state.json`, plus
-  `sandbox.json` if the sandbox is on). Keep it between restarts.
+- **One small folder of state.** Everything Crew remembers lives in `DATA_DIR` (`crew-state.json` and a
+  daily backup of it, plus `sandbox.json` if the sandbox is on). Keep it between restarts.
 - **Modest needs.** One process on Node.js 22 or newer. It idles around 150 MB of memory; 512 MB leaves room for
   rendering cards.
 
@@ -108,7 +108,8 @@ Free plans that put idle services to sleep won't work: Slack can only reach Crew
 - **Check from Slack.** `/crew status` shows which ticket tools are connected and when they last synced.
 - **Back up `DATA_DIR`.** It holds rep, levels, streaks, `/crew link` matches and which cards were sent. If you
   lose it, Crew starts fresh: the next sync learns the open tickets again without sending cards for them, and
-  everyone's rep goes back to zero.
+  everyone's rep goes back to zero. Crew keeps a daily copy next to it (`crew-state.backup.json`) and uses that if the
+  main file gets damaged, but a copy in the same folder won't help if you lose the whole disk.
 - **Rotate a token.** Put the new token in `.env` (or the platform's settings) and restart.
 - **Stuck?** See [Troubleshooting](TROUBLESHOOTING.md).
 

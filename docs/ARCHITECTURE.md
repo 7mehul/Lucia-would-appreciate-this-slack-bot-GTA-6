@@ -26,7 +26,7 @@ src/
     engine.ts       Polls connectors, works out what changed, sends/celebrates/closes cards
     diff.ts         Previous task + new task → assigned / completed / canceled / reopened
     store.ts        The state file: tasks seen, cards sent, links, rep
-    identity.ts     Tool person → Slack user (by /crew link, then by email)
+    identity.ts     Tool person → Slack user (by email, then by /crew link)
     sender.ts       Who the card is from: a teammate, Future you, or The crew
     jobs.ts         Task → job card; titles.ts tidies titles, descriptions and due dates
     players.ts      Rep, levels and streaks
@@ -61,6 +61,14 @@ test/               npm test: the engine, titles, and each connector against sav
 2. **Backdrop:** `map.ts` draws a city map as SVG, seeded by the ticket key, so a ticket always gets the same neighbourhood.
 3. **Pixels:** the card is placed on the map and [resvg](https://github.com/yisibl/resvg-js) rasterises it at 2× for sharp text.
 4. **Animation:** for the +♥ GIF, the map is rasterised once and each frame's card is composited over it. Frames are encoded with [gifenc](https://github.com/mattdesl/gifenc) using one shared palette, and after the first frame only changed pixels are stored. That keeps the GIF around 100 KB.
+
+**One picture at a time.** Drawing is the heaviest thing Crew does, so pictures queue up (`inTurn` in `render.ts`) and
+each animation frame lets other work go first. That keeps memory flat and lets Crew answer clicks within Slack's
+3 seconds, however many people finish at once.
+
+**Letters.** Anton and Inter cover the Latin, Cyrillic and Greek alphabets. `legible.ts` leaves out symbols the fonts
+don't have. If a title, name or detail is in another script, the card shows the ticket key and the message under it
+has the words, because Slack can show any script.
 
 Photos are downloaded just before rendering and passed to Satori as data URIs. They're never stored in Slack messages
 or button values, which Slack caps at 2,000 characters.
@@ -102,11 +110,18 @@ The engine ([`src/core/engine.ts`](../src/core/engine.ts)) is the same for every
    check each against `taskSchema`, and compare it with what was stored. `diffTask` turns that into events:
    *assigned* (new, or a new assignee), *completed*, *canceled* or *reopened*. Open tasks that passed their due
    date get one "really" nudge.
-3. **Events become cards.** The assignee is matched to Slack (`/crew link`, then email). `whoAssigned` picks the
+3. **Events become cards.** The assignee is matched to Slack (email, then `/crew link`). `whoAssigned` picks the
    sender, the card is rendered and DMed, and the message's channel and timestamp are stored so later events can
    update that same message.
 4. **Done from Slack** claims the task first (so a sync running at the same moment can't celebrate it twice), calls
    `markDone`, then awards rep and celebrates. The connector's undo token rides in the Undo button.
+5. **Nothing is lost on the way to Slack.** Each event is stored as `pending` before it's sent and cleared once it
+   worked. The next syncs retry it, less and less often, for up to a day.
+6. **Old news is ignored.** After Done or Undo, the tool can still report the old status: the sync had already
+   started, or its search index lags (Jira's does). The engine skips those reports for up to five minutes and makes
+   the next sync look back to the same point, so a real change isn't missed.
+7. **Snooze** is a time stored with the ticket. Crew posts the card again when it's due, unless the ticket was
+   finished, cancelled or reassigned by then. (Demo jobs aren't stored, so Slack schedules those.)
 
 Failures back off exponentially (up to 10 minutes) per connector, and `/crew status` shows the last error.
 

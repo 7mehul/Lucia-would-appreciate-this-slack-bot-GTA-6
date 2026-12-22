@@ -23,7 +23,13 @@ const app = new App({
   deferInitialization: true,
 });
 
-const store = new Store(dataDir);
+let store: Store;
+try {
+  store = new Store(dataDir, (m) => app.logger.error(m));
+} catch (err) {
+  console.error(`Crew can't use its data folder (${dataDir}): ${describe(err)}\nCheck DATA_DIR, and that Crew is allowed to read and write there.`);
+  process.exit(1);
+}
 const { connectors, problems } = loadConnectors(process.env, {
   fetch: globalThis.fetch,
   log: (m) => app.logger.info(m),
@@ -35,17 +41,18 @@ if (problems.length) {
 }
 
 const delivery = new SlackDelivery(app.client);
+const identity = new SlackIdentity(app.client, store);
 const engine = new Engine({
   connectors,
   store,
-  identity: new SlackIdentity(app.client, store),
+  identity,
   delivery,
   log: app.logger,
   pollMs: config.POLL_SECONDS * 1000,
 });
 
 registerButtons(app, { engine, delivery, snoozeMinutes: config.SNOOZE_MINUTES });
-registerCommands(app, { engine, store, delivery });
+registerCommands(app, { engine, store, delivery, identity });
 app.error(async (err) => {
   app.logger.error(err);
 });
@@ -72,6 +79,9 @@ else app.logger.info("No ticket tool connected yet. Add Jira or Linear to .env (
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     engine.stop();
-    void app.stop().finally(() => process.exit(0));
+    void app.stop().finally(() => {
+      store.flush(); // anything that changed while Slack was closing
+      process.exit(0);
+    });
   });
 }

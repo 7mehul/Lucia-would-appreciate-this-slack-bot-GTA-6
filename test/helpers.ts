@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Connector, ConnectorContext, Person, Task } from "../src/connectors/kit.js";
 import { Engine, type Delivery } from "../src/core/engine.js";
 import type { Identity } from "../src/core/identity.js";
-import { Store } from "../src/core/store.js";
+import { Store, type SentCard } from "../src/core/store.js";
 
 export const tempDir = () => mkdtempSync(join(tmpdir(), "crew-test-"));
 
@@ -66,7 +66,7 @@ export class FakeConnector implements Connector {
 }
 
 export interface Sent {
-  kind: "job" | "working" | "celebrate" | "restore" | "close";
+  kind: "job" | "working" | "celebrate" | "restore" | "close" | "snooze" | "resend";
   to?: string;
   sender?: string;
   objective?: string;
@@ -87,7 +87,7 @@ export class FakeDelivery implements Delivery {
   async showWorking() {
     this.sent.push({ kind: "working" });
   }
-  async celebrate(_card: unknown, _state: unknown, done: { sender: { name: string }; rep: number; objective: string }, opts: { canUndo: boolean }) {
+  async celebrate(_card: SentCard, _state: unknown, done: { sender: { name: string }; rep: number; objective: string }, opts: { canUndo: boolean }) {
     this.sent.push({ kind: "celebrate", sender: done.sender.name, canUndo: opts.canUndo, rep: done.rep, objective: done.objective });
   }
   async restore() {
@@ -96,11 +96,22 @@ export class FakeDelivery implements Delivery {
   async close(_card: unknown, _state: unknown, note: string) {
     this.sent.push({ kind: "close", note });
   }
+  async snooze() {
+    this.sent.push({ kind: "snooze" });
+  }
+  async resend(card: SentCard) {
+    this.sent.push({ kind: "resend" });
+    this.n += 1;
+    return { ...card, ts: `ts-${this.n}` };
+  }
 }
 
 export const fakeIdentity: Identity = {
   async slackUserFor(_c, person) {
     return person ? (person.slackUserId ?? slackIds[person.id]) : undefined;
+  },
+  async slackUserByEmail() {
+    return undefined;
   },
 };
 

@@ -4,7 +4,7 @@ import type { App, BlockAction, ButtonAction } from "@slack/bolt";
 import type { Delivery, Engine } from "../core/engine.js";
 import type { SentCard } from "../core/store.js";
 import { demoDone } from "../demo.js";
-import { errorBlocks, fallbackText, jobBlocks, snoozedBlocks, type JobState } from "./blocks.js";
+import { errorBlocks, esc, fallbackText, jobBlocks, type JobState } from "./blocks.js";
 
 export function describe(err: unknown): string {
   const slackError = (err as { data?: { error?: string } }).data?.error;
@@ -68,7 +68,7 @@ export function registerButtons(app: App, deps: { engine: Engine; delivery: Deli
     } catch (err) {
       logger.error("Couldn't undo", err);
       await client.chat
-        .postEphemeral({ channel: c.card.channel, user: c.userId, text: `Couldn't undo: ${describe(err)}` })
+        .postEphemeral({ channel: c.card.channel, user: c.userId, text: `Couldn't undo: ${esc(describe(err))}` })
         .catch((e: unknown) => logger.error(e));
     } finally {
       inFlight.delete(c.card.ts);
@@ -78,22 +78,30 @@ export function registerButtons(app: App, deps: { engine: Engine; delivery: Deli
   app.action("job_snooze", async ({ ack, body, client, logger }) => {
     await ack();
     const c = click(body);
-    if (!c) return;
+    if (!c || inFlight.has(c.card.ts)) return;
+    inFlight.add(c.card.ts);
     const { state, card } = c;
     const until = new Date(Date.now() + deps.snoozeMinutes * 60_000);
     try {
-      await client.chat.scheduleMessage({
-        channel: card.channel,
-        post_at: Math.floor(until.getTime() / 1000),
-        text: fallbackText(state.job),
-        blocks: jobBlocks(state),
-      });
-      await client.chat.update({ channel: card.channel, ts: card.ts, text: fallbackText(state.job), blocks: snoozedBlocks(state, until) });
+      if (state.task) {
+        await engine.snoozeFromSlack(state, card, until);
+      } else {
+        // Crew doesn't keep track of demo jobs, so Slack brings those back.
+        await client.chat.scheduleMessage({
+          channel: card.channel,
+          post_at: Math.floor(until.getTime() / 1000),
+          text: fallbackText(state.job),
+          blocks: jobBlocks(state),
+        });
+        await delivery.snooze(card, state, until);
+      }
     } catch (err) {
       logger.error("Couldn't snooze the job", err);
       await client.chat
         .update({ channel: card.channel, ts: card.ts, text: fallbackText(state.job), blocks: errorBlocks(state, describe(err)) })
         .catch((e: unknown) => logger.error(e));
+    } finally {
+      inFlight.delete(card.ts);
     }
   });
 
