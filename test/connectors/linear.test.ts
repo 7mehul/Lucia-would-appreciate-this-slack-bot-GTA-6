@@ -59,7 +59,7 @@ function make(extraEnv: Record<string, string> = {}) {
 connectorContract("linear", () => make().c);
 
 test("linear: maps issues to tasks", async () => {
-  const { c, calls } = make({ LINEAR_TEAMS: "DES, ENG" });
+  const { c, calls } = make({ LINEAR_TEAMS: "DES, eng" }); // Linear only knows them in capitals
   const [a, b] = await c.fetchAssigned({});
   assert.equal(a!.key, "DES-7");
   assert.equal(a!.status, "open");
@@ -113,7 +113,7 @@ test("linear: GraphQL errors become readable errors", async () => {
     { LINEAR_API_KEY: "bad" },
     ctxWith((async () => new Response(JSON.stringify({ errors: [{ message: "Authentication required" }] }))) as unknown as typeof fetch),
   );
-  await assert.rejects(connector!.check(), /Linear: check the connection failed: Authentication required/);
+  await assert.rejects(connector!.check(), /Linear: sign-in failed: Authentication required/);
 });
 
 test("linear: Done on an issue that's already done changes nothing", async () => {
@@ -133,4 +133,16 @@ test("linear: fetchTask says when an issue is gone", async () => {
   const empty = (async () => new Response(JSON.stringify({ data: { issues: { nodes: [] } } }))) as unknown as typeof fetch;
   const { connector } = createConnector(linear, { LINEAR_API_KEY: "k" }, ctxWith(empty));
   assert.equal(await connector!.fetchTask!((await make().c.fetchAssigned({}))[0]!), undefined);
+});
+
+test("linear: Done on an issue that was closed without being done says so", async () => {
+  for (const [type, name] of [["canceled", "Canceled"], ["duplicate", "Duplicate"]]) {
+    const f = fakeFetch([
+      { match: () => true, json: { data: { issue: { state: { id: "x", name, type }, team: { states: { nodes: [{ id: "st-done", name: "Done", type: "completed", position: 1 }] } } }, issueUpdate: { success: true } } } },
+    ]);
+    const { connector } = createConnector(linear, { LINEAR_API_KEY: "k" }, ctxWith(f.fetch));
+    const t = (await make().c.fetchAssigned({}))[0]!;
+    await assert.rejects(connector!.markDone(t), new RegExp(`DES-7 was already closed in Linear as "${name}"`));
+    assert.equal(f.calls.length, 1, "nothing was changed");
+  }
 });

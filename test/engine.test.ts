@@ -157,7 +157,10 @@ test("a task that goes overdue later gets a nudge", async () => {
   connector.set({ ...connector.tasks.get("t1")!, dueAt: "2020-01-01" });
   await engine.poll(connector);
   await engine.poll(connector);
-  assert.deepEqual(delivery.sent.map((s) => s.line), ["will appreciate this", "will really appreciate this"]);
+  assert.deepEqual(
+    delivery.sent.map((s) => s.line ?? s.note),
+    ["will appreciate this", "will really appreciate this", "This ticket has a newer card, so this one is closed."],
+  );
 });
 
 test("tasks a connector returns broken are skipped, not crashed on", async () => {

@@ -1,7 +1,7 @@
 // The engine: polls every connector, works out what changed, and sends, celebrates or
 // closes cards. It's the same for every ticket tool.
 
-import { taskProblem, type Connector, type Task } from "../connectors/kit.js";
+import { reasonFrom, taskProblem, type Connector, type Task } from "../connectors/kit.js";
 import type { DoneCard, JobCard } from "../render/model.js";
 import type { JobState, TaskRef } from "../slack/blocks.js";
 import { diffTask, isOverdue } from "./diff.js";
@@ -64,6 +64,7 @@ const SNOOZE_CHECK = 10_000;
 /** The first and the last place on Earth where a day ends (UTC+14 and UTC-12). */
 const DAY_ENDS_FIRST = "Etc/GMT-14";
 const DAY_ENDS_LAST = "Etc/GMT+12";
+const NEWER_CARD = "This ticket has a newer card, so this one is closed.";
 
 export class Engine {
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -103,7 +104,7 @@ export class Engine {
         st.connectedAs = await c.check();
         this.deps.log.info(`${c.name}: connected as ${st.connectedAs}.`);
       } catch (err) {
-        st.error = describe(err);
+        st.error = reasonFrom(c.name, err);
         this.deps.log.error(`${c.name}: couldn't connect. ${st.error}`);
       }
       this.schedule(c, 0);
@@ -126,7 +127,7 @@ export class Engine {
       } catch (err) {
         // Back off on repeated failures (up to 10 minutes) instead of hammering the API.
         next = Math.min(this.deps.pollMs * 2 ** (this.failures.get(c.id) ?? 1), 10 * 60_000);
-        this.deps.log.warn(`${c.name}: sync failed (trying again in ${Math.round(next / 1000)}s). ${describe(err)}`);
+        this.deps.log.warn(`${c.name}: sync failed (trying again in ${Math.round(next / 1000)}s). ${reasonFrom(c.name, err)}`);
       }
       if (!this.stopped) this.schedule(c, next);
     }, delay);
@@ -171,7 +172,7 @@ export class Engine {
     try {
       await this.poll(c);
     } catch (err) {
-      st.error = describe(err);
+      st.error = reasonFrom(c.name, err);
       this.failures.set(c.id, (this.failures.get(c.id) ?? 0) + 1);
       throw err;
     }
@@ -273,9 +274,7 @@ export class Engine {
     }
     if (reassigned && oldCard && prev?.status === "open") {
       const who = task.assignee ? `Reassigned to ${task.assignee.name}` : "Unassigned";
-      await this.deps.delivery
-        .close(oldCard.card, this.stateFor(c, entry, oldCard.card, oldCard.job), `${who} in ${c.name}.`)
-        .catch((err: unknown) => this.deps.log.warn(`${c.name} ${task.key}: couldn't update the old card. ${describe(err)}`));
+      await this.retire(c, entry, oldCard, `${who} in ${c.name}.`);
     }
     for (const event of diffTask(prev, task)) {
       sync.tried.add(entry);
@@ -376,8 +375,12 @@ export class Engine {
       this.deps.log.warn(`${c.name} ${entry.task.key}: couldn't check it's still there. ${describe(err)}`);
       return true;
     }
-    // Finished or handed on since the last sync? The next one takes care of that.
-    if (fresh) return fresh.status === "open" && fresh.assignee?.id === entry.task.assignee?.id;
+    if (fresh?.status === "open" && fresh.assignee?.id === entry.task.assignee?.id) return true;
+    if (fresh) {
+      // Finished or handed on. Syncs may never say so: a finished ticket can drop out of JIRA_JQL.
+      await this.handle(c, fresh, { firstSync: false, startedAt: this.now(), tried: new Set() });
+      return false;
+    }
     if (this.changing.has(entry)) return false;
     const now = this.now().toISOString();
     this.deps.log.info(`${c.name} ${entry.task.key}: it isn't there any more, so its card is closed.`);
@@ -441,7 +444,14 @@ export class Engine {
     const zone = await identity.timeZone(to);
     const job = jobFor(task, sender, kind, now, zone);
 
-    entry.card = await delivery.sendJob(to, job, { url: task.url, task: this.ref(c, task) });
+    const old = kind === "overdue" && entry.card && entry.job ? { card: entry.card, job: entry.job } : undefined;
+    const card = await delivery.sendJob(to, job, { url: task.url, task: this.ref(c, task) });
+    // They finished it on the old card while this one was on its way.
+    if (old && (this.changing.has(entry) || entry.task.status !== "open")) {
+      entry.notified.overdue = true;
+      return this.retire(c, entry, { card, job }, "You were quicker than this card.");
+    }
+    entry.card = card;
     entry.job = job;
     entry.snoozedUntil = undefined;
     entry.notified.assigned = true;
@@ -450,6 +460,15 @@ export class Engine {
     if (kind === "reopened") Object.assign(entry, { celebrated: false, rep: undefined, repTo: undefined });
     store.save();
     log.info(`${c.name} ${task.key}: sent a card to ${to} (${kind}, from ${sender.name}).`);
+    // One ticket, one card with buttons.
+    if (old) await this.retire(c, entry, old, NEWER_CARD);
+  }
+
+  /** Closes a card that's no longer the one for its ticket. Not worth a retry if Slack says no. */
+  private async retire(c: Connector, entry: StoredTask, old: { card: SentCard; job: JobCard }, why: string): Promise<void> {
+    await this.deps.delivery
+      .close(old.card, this.stateFor(c, entry, old.card, old.job), why)
+      .catch((err: unknown) => this.deps.log.warn(`${c.name} ${entry.task.key}: couldn't close the old card. ${describe(err)}`));
   }
 
   private stateFor(c: Connector, entry: StoredTask, card: SentCard, job: JobCard): JobState {
@@ -542,7 +561,7 @@ export class Engine {
     if (!c.undoDone) throw new Error(`Undo isn't supported for ${c.name}. Reopen it there.`);
 
     // The ticket has moved on since this card said "done", so leave it (and its rep) alone.
-    if (entry.card && entry.card.ts !== card.ts) return delivery.close(card, state, "This ticket has a newer card, so this one is closed.");
+    if (entry.card && entry.card.ts !== card.ts) return delivery.close(card, state, NEWER_CARD);
     if (entry.task.status === "canceled") return delivery.close(card, state, `Closed in ${c.name} without being done.`);
     if (entry.task.status === "done") {
       await this.change(entry, "open", () => c.undoDone!(entry.task, state.undo));

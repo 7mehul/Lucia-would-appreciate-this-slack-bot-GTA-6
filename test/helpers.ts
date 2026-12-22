@@ -96,7 +96,7 @@ export class FakeDelivery implements Delivery {
   async restore() {
     this.sent.push({ kind: "restore" });
   }
-  async close(_card: unknown, _state: unknown, note: string) {
+  async close(_card: SentCard, _state: unknown, note: string) {
     this.sent.push({ kind: "close", note });
   }
   async snooze() {

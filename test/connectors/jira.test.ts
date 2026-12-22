@@ -53,7 +53,7 @@ test("jira: maps issues to tasks", async () => {
   });
   assert.equal(b!.status, "canceled"); // done category, but resolved as a duplicate
   assert.equal(b!.assignee!.email, undefined);
-  const body = calls[0]!.body as { jql: string; fields: string[] };
+  const body = calls.at(-1)!.body as { jql: string; fields: string[] };
   assert.equal(body.jql, "assignee is not EMPTY AND statusCategory != Done ORDER BY updated DESC");
   assert.ok(body.fields.includes("summary"));
 });
@@ -61,7 +61,7 @@ test("jira: maps issues to tasks", async () => {
 test("jira: later syncs ask for recent changes, in any status", async () => {
   const { c, calls } = make({ JIRA_JQL: "project = ENG" });
   await c.fetchAssigned({ since: new Date(Date.now() - 5 * 60_000) });
-  assert.match((calls[0]!.body as { jql: string }).jql, /^updated >= "-[67]m" AND \(project = ENG\) ORDER BY updated DESC$/);
+  assert.match((calls.at(-1)!.body as { jql: string }).jql, /^updated >= "-[67]m" AND \(project = ENG\) ORDER BY updated DESC$/);
 });
 
 test("jira: who assigned it is the author of the latest change to the current assignee", async () => {
@@ -138,7 +138,8 @@ test("jira: Done on a ticket that was closed as Won't Do says so", async () => {
 });
 
 test("jira: fetchTask says when a ticket is gone, and passes other errors on", async () => {
-  const answering = (status: number) => createConnector(jira, env, ctxWith((async () => new Response("{}", { status })) as typeof fetch)).connector!;
+  const answering = (status: number) =>
+    createConnector(jira, env, ctxWith((async (u: string) => new Response("{}", { status: u.endsWith("/myself") ? 200 : status })) as typeof fetch)).connector!;
   const t = (await make().c.fetchAssigned({}))[0]!;
   assert.equal(await answering(404).fetchTask!(t), undefined);
   await assert.rejects(answering(500).fetchTask!(t), /HTTP 500/);
@@ -166,4 +167,50 @@ test("jira: a filter pasted with its ORDER BY works", async () => {
   await c.fetchAssigned({});
   const jql = (calls.at(-1)!.body as { jql: string }).jql;
   assert.match(jql, /AND \(project = ENG\) ORDER BY updated DESC$/);
+});
+
+test("jira: an expired token is an error, not \"no tickets\" or \"that ticket is gone\"", async () => {
+  // What Jira really answers to a token it doesn't know: the search is fine but empty, issues aren't found.
+  const f = fakeFetch([
+    { match: (u) => u.endsWith("/myself"), status: 401 },
+    { match: (u) => u.endsWith("/search/jql"), json: { issues: [], isLast: true } },
+  ]);
+  const c = createConnector(jira, env, ctxWith(f.fetch)).connector!;
+  const t = (await make().c.fetchAssigned({}))[0]!;
+  await assert.rejects(c.fetchAssigned({}), /HTTP 401.*may have expired/);
+  await assert.rejects(c.fetchAssigned({ since: new Date() }), /HTTP 401/);
+  await assert.rejects(c.fetchTask!(t), /HTTP 401/);
+});
+
+/** The status Crew sees for a ticket that looks like this in Jira. */
+async function readAs(name: string, category: string, resolution: string | null, JIRA_DONE_STATUS = "") {
+  const issue = structuredClone(fixture("search").issues[0]);
+  Object.assign(issue.fields, { status: { id: "7", name, statusCategory: { key: category } }, resolution: resolution && { name: resolution } });
+  const f = fakeFetch([{ match: (u) => u.includes("/issue/"), json: issue }]);
+  const { connector } = createConnector(jira, { ...env, JIRA_DONE_STATUS }, ctxWith(f.fetch));
+  return (await connector!.fetchTask!(issue))!.status;
+}
+
+test("jira: JIRA_DONE_STATUS counts as done even if Jira files it under In Progress", async () => {
+  assert.equal(await readAs("Ready for QA", "indeterminate", null), "open");
+  assert.equal(await readAs("Ready for QA", "indeterminate", null, "ready for qa"), "done");
+  assert.equal(await readAs("In Progress", "indeterminate", null, "ready for qa"), "open");
+  assert.equal(await readAs("Released", "done", "Done", "ready for qa"), "done");
+  assert.equal(await readAs("Closed", "done", "Won't Do", "closed"), "canceled");
+
+  const toQa = { transitions: [{ id: "61", name: "Hand over", to: { id: "7", name: "Ready for QA", statusCategory: { key: "indeterminate" } } }] };
+  const moved = make({ JIRA_DONE_STATUS: "Ready for QA" }, toQa);
+  const [t] = await moved.c.fetchAssigned({});
+  await moved.c.markDone(t!);
+  assert.deepEqual(moved.calls.at(-1)!.body, { transition: { id: "61" } });
+  // The button's name would move it too, but the next sync couldn't tell that it's done.
+  await assert.rejects(make({ JIRA_DONE_STATUS: "Hand over" }, toQa).c.markDone(t!), /should be the status "Ready for QA", not "Hand over"/);
+});
+
+test("jira: other ways to say won't do", async () => {
+  for (const name of ["Won’t Do", "Wont fix", "Not planned", "Abandoned", "Cancelled"]) {
+    assert.equal(await readAs("Closed", "done", name), "canceled", name);
+    assert.equal(await readAs(name, "done", null), "canceled", name);
+  }
+  assert.equal(await readAs("Closed", "done", "Fixed"), "done");
 });

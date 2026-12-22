@@ -72,7 +72,12 @@ region**). A streak ends when a whole weekday passes without a finished job; wee
 
 **It worked for months, then stopped (HTTP 401)**
 The ticket tool's token expired or was revoked. Atlassian API tokens always have an expiry date. Make a new token,
-put it in `.env` and restart.
+put it in `.env` and restart. Crew then catches up on what it missed.
+
+**"Couldn't reach …" in the log or `/crew status`**
+Crew can't connect to that address. `ENOTFOUND` usually means a typo in `JIRA_BASE_URL`; anything else is more likely
+the network, a proxy or a firewall between Crew and the tool. "Didn't answer like an API" means something is there, but
+it isn't Jira: check the address too.
 
 **HTTP 429 in the log**
 The ticket tool is rate-limiting Crew. Syncs back off and retry by themselves. If it keeps happening on a busy site,

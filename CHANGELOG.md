@@ -3,6 +3,26 @@
 All notable changes to Crew. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Jira: an expired token is reported.** Jira answers a search with "no tickets" instead of an error, so Crew looked
+  connected, missed everything that happened, and closed the cards of overdue tickets as deleted. Now `/crew status`
+  says what's wrong, and Crew catches up once there's a new token.
+- **Jira: `JIRA_DONE_STATUS` can be a status outside Jira's Done category**, like *Ready for QA*. Those tickets used to
+  come back a minute later as "Take another look", without their rep.
+- **An overdue ticket has one card, not two.** The first card is closed when the overdue one arrives.
+- **Tickets that drop out of `JIRA_JQL` when they're finished** are celebrated when Crew next checks on them, rather
+  than being asked about every minute.
+- **Linear: Done on a canceled ticket says so** instead of moving it to Done.
+- **Linear: `LINEAR_TEAMS` works in lower case.** It used to find no tickets.
+- **Jira: "Won’t do" with a curly apostrophe, "Not planned" and "Abandoned"** close the card without a +♥.
+- **Connection problems name the address and the reason** instead of "fetch failed".
+- **`/crew link` says when a tool couldn't be searched** instead of "nobody matches", and `/crew status` no longer
+  claims you're matched by email when it can't know that.
+- Teammates listed as "Rivera, Sam" show as Sam on demo cards too.
+
 ## [1.1.0] - 2026-12-22
 
 Streaks, due dates and settings that behave the way you'd expect. Upgrading keeps your rep, streaks and links.

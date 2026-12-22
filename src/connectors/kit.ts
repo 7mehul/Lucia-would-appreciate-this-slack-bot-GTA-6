@@ -153,15 +153,27 @@ export class ConnectorError extends Error {
   }
 }
 
+/** What went wrong, for messages that already start with the tool's name ("Jira: …"). */
+export function reasonFrom(tool: string, err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.startsWith(`${tool}: `) ? message.slice(tool.length + 2) : message;
+}
+
 /** fetch + JSON + a readable error. Most connectors need nothing more. */
 export async function requestJson<T>(
   ctx: ConnectorContext,
   url: string,
   init: RequestInit & { label: string },
 ): Promise<T> {
-  const res = await ctx.fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15_000) });
+  let res: Response;
+  try {
+    res = await ctx.fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(15_000) });
+  } catch (err) {
+    throw new ConnectorError(`${init.label} failed: ${unreachable(url, err)}`);
+  }
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
+    const text = await res.text().catch(() => "");
+    const body = /^\s*</.test(text) ? "" : text; // a web page says nothing useful here
     const hint =
       res.status === 401 || res.status === 403
         ? " Check the credentials (they may have expired) and the account's permissions."
@@ -171,5 +183,20 @@ export async function requestJson<T>(
     throw new ConnectorError(`${init.label} failed: HTTP ${res.status}.${hint} ${body.slice(0, 200)}`.trim(), res.status);
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  const text = await res.text().catch((err: unknown) => {
+    throw new ConnectorError(`${init.label} failed: ${unreachable(url, err)}`);
+  });
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ConnectorError(`${init.label} failed: ${new URL(url).host} didn't answer like an API. Check the address.`);
+  }
+}
+
+/** Node only says "fetch failed" and keeps the reason (a typo in the address, no network…) to itself. */
+function unreachable(url: string, err: unknown): string {
+  const { host } = new URL(url);
+  const { name, cause } = err as { name?: string; cause?: { code?: string } };
+  if (name === "TimeoutError") return `${host} took too long to answer.`;
+  return `couldn't reach ${host}${cause?.code ? ` (${cause.code})` : ""}. Check the address and the network.`;
 }

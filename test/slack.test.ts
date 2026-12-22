@@ -16,7 +16,7 @@ import { SlackDelivery } from "../src/slack/delivery.js";
 import type { SlackClient } from "../src/slack/files.js";
 import { sendDemoJob } from "../src/slack/demo-jobs.js";
 import { homeView } from "../src/slack/home.js";
-import { withPhoto } from "../src/slack/people.js";
+import { slackPerson, withPhoto } from "../src/slack/people.js";
 import { ctxWith, fakeIdentity, FakeDelivery, priya, quiet, setup, task, tempDir } from "./helpers.js";
 import { Store } from "../src/core/store.js";
 
@@ -268,4 +268,26 @@ test("a plain message gets one pointer to /crew help, not one after every messag
   await say({ user: "U2", text: "hi", channel: "D2" });
   assert.deepEqual(posted.map((p) => p.channel), ["D1", "D2"]);
   assert.match(posted[0]!.text, /\/crew help/);
+});
+
+test("/crew link says when a tool couldn't be searched, instead of \"nobody matches\"", async () => {
+  const answer = async (searchPeople: () => Promise<Array<{ id: string; name: string }>>) => {
+    const { engine, connector, store, delivery } = setup();
+    Object.assign(connector, { searchPeople });
+    const { app, handlers } = fakeApp();
+    registerCommands(app, { engine, store, delivery, identity: { slackUserByEmail: async () => undefined, timeZone: async () => undefined } });
+    const said: string[] = [];
+    await handlers["/crew"]!({ command: { user_id: "U1", text: "link Sam" }, ack: async () => undefined, respond: async (m: { text: string }) => void said.push(m.text), logger: { error() {} } });
+    return said.join("\n");
+  };
+  assert.equal(await answer(async () => []), 'Nobody in Fake matches "Sam".');
+  assert.equal(await answer(async () => { throw new Error("Fake: HTTP 403 <!here>"); }), "Couldn't look in Fake: HTTP 403 &lt;!here&gt;");
+  assert.equal(await answer(async () => [{ id: "1", name: "Sam" }]), "Which one is you?");
+});
+
+test("a teammate listed as \"Rivera, Sam\" is Sam on demo cards too", async () => {
+  const client = (id: string, profile: object) => ({ users: { info: async () => ({ user: { id, profile } }) } }) as unknown as SlackClient;
+  // Slack fills in first_name itself, by splitting at the space.
+  assert.equal((await slackPerson(client("U_RIVERA", { real_name: "Rivera, Sam", first_name: "Rivera,", last_name: "Sam" }), "U_RIVERA"))?.firstName, "Sam");
+  assert.equal((await slackPerson(client("U_MARY", { real_name: "Mary Ann Smith", first_name: "Mary Ann" }), "U_MARY"))?.firstName, "Mary Ann");
 });

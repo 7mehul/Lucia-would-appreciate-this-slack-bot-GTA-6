@@ -40,7 +40,8 @@ export default defineConnector({
   }),
 
   create(env, ctx) {
-    const teams = (env.LINEAR_TEAMS ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+    // Linear's team keys are always capitals, and its filter is picky about that.
+    const teams = (env.LINEAR_TEAMS ?? "").split(",").map((t) => t.trim().toUpperCase()).filter(Boolean);
 
     async function gql<T>(label: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
       const res = await requestJson<{ data?: T; errors?: Array<{ message: string }> }>(ctx, API, {
@@ -61,7 +62,7 @@ export default defineConnector({
       name: "Linear",
 
       async check() {
-        const { viewer } = await gql<{ viewer: LinearUser }>("check the connection", "query { viewer { id name email } }");
+        const { viewer } = await gql<{ viewer: LinearUser }>("sign-in", "query { viewer { id name email } }");
         return viewer.name;
       },
 
@@ -127,14 +128,17 @@ export default defineConnector({
       },
 
       async markDone(task) {
-        const { issue } = await gql<{ issue: { state: { id: string; type: string }; team: { states: { nodes: Array<{ id: string; name: string; type: string; position: number }> } } } }>(
+        const { issue } = await gql<{ issue: { state: { id: string; name: string; type: string }; team: { states: { nodes: Array<{ id: string; name: string; type: string; position: number }> } } } }>(
           "read the workflow",
           `query States($id: String!) {
-            issue(id: $id) { state { id type } team { states { nodes { id name type position } } } }
+            issue(id: $id) { state { id name type } team { states { nodes { id name type position } } } }
           }`,
           { id: task.id },
         );
         if (issue.state.type === "completed") return undefined; // someone beat Crew to it
+        if (issue.state.type === "canceled" || issue.state.type === "duplicate") {
+          throw new ConnectorError(`${task.key} was already closed in Linear as "${issue.state.name}".`);
+        }
         const completed = issue.team.states.nodes.filter((s) => s.type === "completed").sort((a, b) => a.position - b.position);
         const done = completed.find((s) => s.name.toLowerCase() === "done") ?? completed[0];
         if (!done) throw new ConnectorError(`${task.key}'s team has no completed status in Linear.`);

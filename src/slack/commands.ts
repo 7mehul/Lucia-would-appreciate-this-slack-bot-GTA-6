@@ -1,7 +1,7 @@
 // /crew: help, demo, status, sync, link, unlink, sandbox.
 
 import type { App, BlockAction, ButtonAction, RespondFn } from "@slack/bolt";
-import type { Person } from "../connectors/kit.js";
+import { reasonFrom, type Person } from "../connectors/kit.js";
 import { isSandbox } from "../connectors/sandbox.js";
 import { dayIn } from "../core/days.js";
 import type { Delivery, Engine } from "../core/engine.js";
@@ -159,7 +159,7 @@ function statusText(engine: Engine, store: Store, userId: string, zone?: string)
   const links = store.linksFor(userId);
   const p = store.player(userId);
   const you = [
-    links.length ? `Linked by hand: ${links.join(", ")}` : "Matched by email (no manual links)",
+    links.length ? `Linked by hand: ${links.join(", ")}` : "No links by hand, so tickets find you by email. Is yours different there? Type `/crew link your-name`.",
     repLine(p, new Date(), zone).replace("*Your rep:*", "Rep:"),
   ];
   return `${tools}\n\n*You*\n${you.join("\n")}`;
@@ -176,8 +176,15 @@ async function link(engine: Engine, store: Store, userId: string, query: string,
     return;
   }
   const results = await Promise.all(
-    tools.map(async (c) => ({ c, people: await c.searchPeople!(query).catch(() => [] as Person[]) })),
+    tools.map(async (c) => {
+      try {
+        return { c, people: await c.searchPeople!(query) };
+      } catch (err) {
+        return { c, people: [] as Person[], problem: `Couldn't look in ${c.name}: ${esc(reasonFrom(c.name, err))}` };
+      }
+    }),
   );
+  const problems = results.flatMap((r) => r.problem ?? []);
   const blocks = results.flatMap(({ c, people }) =>
     people.slice(0, 5).map((p) => {
       const mine = store.link(c.id, p.id) === userId;
@@ -194,10 +201,13 @@ async function link(engine: Engine, store: Store, userId: string, query: string,
     }),
   );
   if (!blocks.length) {
-    await respond({ response_type: "ephemeral", text: `Nobody in ${tools.map((c) => c.name).join(" or ")} matches "${esc(query)}".` });
+    const searched = results.filter((r) => !r.problem).map((r) => r.c.name);
+    const nobody = searched.length ? [`Nobody in ${searched.join(" or ")} matches "${esc(query)}".`] : [];
+    await respond({ response_type: "ephemeral", text: [...nobody, ...problems].join("\n") });
     return;
   }
-  await respond({ response_type: "ephemeral", text: "Which one is you?", blocks: [{ type: "section", text: { type: "mrkdwn", text: "Which one is you?" } }, ...blocks] });
+  const title = ["Which one is you?", ...problems].join("\n");
+  await respond({ response_type: "ephemeral", text: title, blocks: [{ type: "section", text: { type: "mrkdwn", text: title } }, ...blocks] });
 }
 
 const SAMPLE_TITLES = [

@@ -43,7 +43,7 @@ export default defineConnector({
 
       async check() {
         // TODO: any cheap call that proves the token works, returning a name.
-        const me = await api<{ name: string }>("/me", "check the connection");
+        const me = await api<{ name: string }>("/me", "sign-in");
         return me.name;
       },
 

@@ -37,7 +37,7 @@ welcome contribution.
 2. Create an API token for it at [id.atlassian.com → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens).
    Use **Create API token**, not *Create API token with scopes*: scoped tokens only work through a different
    Atlassian address that Crew doesn't use yet. Atlassian tokens **expire** (you pick 1 to 365 days), so note the date;
-   an expired token shows up as HTTP 401 in Crew's log.
+   an expired token shows up as HTTP 401 in Crew's log and in `/crew status`. Once there's a new one, Crew catches up.
 3. Add to `.env` and restart Crew:
 
 ```bash
@@ -46,12 +46,16 @@ JIRA_EMAIL=crew-bot@yourteam.com
 JIRA_API_TOKEN=...
 # Optional: only watch some projects
 JIRA_JQL=project in (ENG, PAY)
-# Optional: the status Done moves tickets to, if your workflow has several "done" statuses
+# Optional: the status Done moves tickets to (its exact name)
 JIRA_DONE_STATUS=Done
 ```
 
 - **What counts as done:** anything in Jira's *Done* status category. If its resolution or status is *Won't Do*,
-  *Duplicate*, *Declined* and the like, the card is closed quietly with no +♥.
+  *Duplicate*, *Declined* and the like, the card is closed quietly with no +♥. The status in `JIRA_DONE_STATUS` counts as
+  done too, whatever its category, so a team that hands over at *Ready for QA* gets its +♥ there.
+- **Filter by what a ticket is, not by how far along it is.** With `JIRA_JQL=resolution = Unresolved` or
+  `sprint in openSprints()`, a ticket drops out of Crew's sight as it's finished, and its card may never hear of it.
+  Projects, labels, components and teams are safe.
 - **Settings can be pasted as they are.** `JIRA_BASE_URL` can be the link of any page on your site, and an `ORDER BY`
   at the end of `JIRA_JQL` is ignored.
 - **Who assigned it:** the person in the issue's history who last gave it to the current assignee, or else whoever

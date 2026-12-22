@@ -90,7 +90,7 @@ or button values, which Slack caps at 2,000 characters.
 | A teammate assigned it | The assigner | +♥ Priya will appreciate this | +♥ Priya appreciated this |
 | You assigned it to yourself | Future you (your photo) | +♥ Future you will appreciate this | … Thanks, past you. |
 | Automation or no assigner | The crew | +♥ The crew will appreciate this | +♥ The crew appreciated this |
-| Overdue | The original assigner | +♥ Priya will really appreciate this | … Finally. |
+| Overdue | The original assigner | +♥ Priya will really appreciate this (the first card is closed) | … Finally. |
 | Reopened in the tool | The original assigner | TAKE ANOTHER LOOK | |
 | Closed as won't do / duplicate | | ~~Struck through~~, no +♥ | |
 | Reassigned to someone else | | ~~Struck through~~: "Reassigned to Sam" | |
@@ -126,7 +126,8 @@ The engine ([`src/core/engine.ts`](../src/core/engine.ts)) is the same for every
 
 8. **Deleted tickets are noticed late, on purpose.** Tools leave them out of the list without a word. So before Crew
    nudges someone or brings back a snoozed card, it asks for that one ticket (`fetchTask`), and closes the card if
-   it's gone.
+   it's gone. If it turns out to be finished or handed on, Crew acts on that right away: a ticket that dropped out of
+   `JIRA_JQL` never shows up in the list again.
 
 **Days belong to people, not to the server.** "Due today", "overdue" and streaks use the time zone in the person's
 Slack profile (`days.ts`), and the server's if Slack doesn't say. A streak grows on each day with a finished job, and

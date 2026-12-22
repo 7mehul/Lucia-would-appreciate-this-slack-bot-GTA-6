@@ -37,7 +37,7 @@ interface Transition {
 }
 
 const FIELDS = ["summary", "description", "status", "resolution", "assignee", "duedate", "priority", "project", "updated"];
-const CANCELED = /won'?t|cancel|duplicate|declin|reject|invalid|cannot reproduce|obsolete/i;
+const CANCELED = /won['’]?t|cancel|duplicate|declin|reject|invalid|cannot reproduce|not planned|abandon|obsolete/i;
 const DONE_NAMES = /^(done|complete|completed|closed|resolved|finished|shipped)$/i;
 
 export default defineConnector({
@@ -49,7 +49,7 @@ export default defineConnector({
     JIRA_API_TOKEN: z.string({ error: "is missing (https://id.atlassian.com/manage-profile/security/api-tokens)" }).min(1),
     /** Optional extra JQL to narrow what Crew watches, e.g. `project in (ENG, PAY)`. */
     JIRA_JQL: z.string().optional(),
-    /** Optional: the status "Done" moves tickets to, if your workflow has several. */
+    /** Optional: the status "Done" moves tickets to. It counts as done, whatever its category. */
     JIRA_DONE_STATUS: z.string().optional(),
   }),
 
@@ -58,6 +58,7 @@ export default defineConnector({
     const auth = `Basic ${Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString("base64")}`;
     const filter = withoutOrder(env.JIRA_JQL ?? "");
     const scope = filter ? ` AND (${filter})` : "";
+    const wanted = env.JIRA_DONE_STATUS?.trim().toLowerCase();
 
     const api = <T>(path: string, label: string, init: RequestInit = {}) =>
       requestJson<T>(ctx, `${base}/rest/api/3${path}`, {
@@ -76,16 +77,23 @@ export default defineConnector({
         body: JSON.stringify({ transition: { id: t.id }, ...screenFields(key, t) }),
       });
 
+    /**
+     * Fails if the token has expired. Jira doesn't say so when searching or reading an issue: it
+     * treats Crew as a stranger, who finds no tickets (200) and can't see any issue (404).
+     */
+    const whoAmI = () => api<JiraUser>("/myself", "sign-in");
+
     return {
       id: "jira",
       name: "Jira",
 
       async check() {
-        const me = await api<JiraUser>("/myself", "check the connection");
+        const me = await whoAmI();
         return me.displayName ?? me.emailAddress ?? me.accountId;
       },
 
       async fetchAssigned({ since }) {
+        await whoAmI();
         // Relative minutes ("-15m") sidestep time zones: absolute JQL dates use the account's zone.
         const window = since
           ? `updated >= "-${Math.ceil((Date.now() - since.getTime()) / 60_000) + 1}m"`
@@ -99,7 +107,7 @@ export default defineConnector({
             "search issues",
             { method: "POST", body: JSON.stringify({ jql, fields: FIELDS, maxResults: 100, nextPageToken }) },
           );
-          tasks.push(...page.issues.map((issue) => toTask(base, issue)));
+          tasks.push(...page.issues.map((issue) => toTask(base, issue, wanted)));
           nextPageToken = page.isLast ? undefined : (page.nextPageToken ?? undefined);
         } while (nextPageToken && tasks.length < 5000);
         return tasks;
@@ -107,10 +115,11 @@ export default defineConnector({
 
       async fetchTask(task) {
         try {
-          return toTask(base, await api<JiraIssue>(`/issue/${encodeURIComponent(task.id)}?fields=${FIELDS.join(",")}`, "read the issue"));
+          return toTask(base, await api<JiraIssue>(`/issue/${encodeURIComponent(task.id)}?fields=${FIELDS.join(",")}`, "read the issue"), wanted);
         } catch (err) {
-          if (err instanceof ConnectorError && err.status === 404) return undefined;
-          throw err;
+          if (!(err instanceof ConnectorError && err.status === 404)) throw err;
+          await whoAmI();
+          return undefined;
         }
       },
 
@@ -141,15 +150,15 @@ export default defineConnector({
           "read the status",
         );
         // Someone beat Crew to it, and most workflows don't allow Done → Done.
-        const now = statusOf(current.fields);
+        const now = statusOf(current.fields, wanted);
         if (now === "done") return undefined;
         if (now === "canceled") {
           throw new ConnectorError(`${task.key} was already closed in Jira as "${current.fields.resolution?.name ?? current.fields.status.name}".`);
         }
         const options = await transitions(task.key);
-        const wanted = env.JIRA_DONE_STATUS?.trim().toLowerCase();
         const pick =
-          (wanted && options.find((t) => t.to.name.toLowerCase() === wanted || t.name.toLowerCase() === wanted)) ||
+          (wanted &&
+            (options.find((t) => t.to.name.toLowerCase() === wanted) ?? options.find((t) => t.name.toLowerCase() === wanted))) ||
           pickDone(options);
         if (!pick) {
           throw new ConnectorError(
@@ -157,6 +166,10 @@ export default defineConnector({
               ? `There's no way to move ${task.key} to "${env.JIRA_DONE_STATUS}" from "${current.fields.status.name}". Check JIRA_DONE_STATUS and the workflow.`
               : `There's no "done" status ${task.key} can move to from "${current.fields.status.name}". Set JIRA_DONE_STATUS, or check the workflow.`,
           );
+        }
+        // The name of a button in Jira. Its status wouldn't be recognised as done on the next sync.
+        if (wanted && pick.to.name.toLowerCase() !== wanted && pick.to.statusCategory?.key !== "done") {
+          throw new ConnectorError(`JIRA_DONE_STATUS should be the status "${pick.to.name}", not "${env.JIRA_DONE_STATUS}", which is how tickets get there.`);
         }
         await transition(task.key, pick);
         return JSON.stringify({ id: current.fields.status.id, name: current.fields.status.name });
@@ -194,10 +207,15 @@ export function withoutOrder(jql: string): string {
   return jql.trim().replace(/^((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^"'])*?)\s*\border\s+by\b[\s\S]*$/i, "$1").trim();
 }
 
-/** "Done" and "Won't do" are both in Jira's done category; the names tell them apart. */
-function statusOf(f: Pick<JiraIssue["fields"], "status" | "resolution">): TaskStatus {
-  if (f.status?.statusCategory?.key !== "done") return "open";
-  return CANCELED.test(`${f.resolution?.name ?? ""} ${f.status.name ?? ""}`) ? "canceled" : "done";
+/**
+ * "Done" and "Won't do" are both in Jira's done category; the names tell them apart. `wanted` is
+ * JIRA_DONE_STATUS: teams that hand over at "Ready for QA" are done there, whatever Jira calls it.
+ */
+function statusOf(f: Pick<JiraIssue["fields"], "status" | "resolution">, wanted?: string): TaskStatus {
+  const name = f.status?.name ?? "";
+  const isWanted = !!wanted && name.toLowerCase() === wanted;
+  if (f.status?.statusCategory?.key !== "done" && !isWanted) return "open";
+  return CANCELED.test(`${f.resolution?.name ?? ""} ${isWanted ? "" : name}`) ? "canceled" : "done";
 }
 
 /**
@@ -253,7 +271,7 @@ const PRIORITY: Record<string, Priority> = {
   trivial: "low",
 };
 
-export function toTask(base: string, issue: JiraIssue): Task {
+export function toTask(base: string, issue: JiraIssue, wanted?: string): Task {
   const f = issue.fields;
   return {
     id: issue.id,
@@ -261,7 +279,7 @@ export function toTask(base: string, issue: JiraIssue): Task {
     title: f.summary ?? issue.key,
     url: `${base}/browse/${issue.key}`,
     description: adfToText(f.description) || undefined,
-    status: statusOf(f),
+    status: statusOf(f, wanted),
     assignee: f.assignee ? toPerson(f.assignee) : undefined,
     dueAt: f.duedate ?? undefined,
     priority: f.priority?.name ? (PRIORITY[f.priority.name.toLowerCase()] ?? "medium") : undefined,

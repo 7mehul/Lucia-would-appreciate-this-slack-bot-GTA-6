@@ -32,7 +32,8 @@ export function slackPerson(client: SlackClient, userId: string): Promise<Person
       const p = u.profile ?? {};
       const full = p.real_name || u.real_name || p.display_name || u.name || "A teammate";
       return {
-        firstName: p.first_name || firstName(full),
+        // Slack makes "Rivera," the first name of "Rivera, Sam".
+        firstName: p.first_name && !p.first_name.endsWith(",") ? p.first_name : firstName(full),
         photoUrl: p.image_192 || p.image_72,
         timeZone: u.tz,
       };

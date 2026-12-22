@@ -275,7 +275,8 @@ test("a ticket that goes overdue while it's snoozed comes back once, as overdue"
   await engine.poll(connector);
   assert.equal(count("resend"), 0);
   assert.equal(jobs(), 2);
-  assert.equal(delivery.sent.at(-1)!.line, "will really appreciate this");
+  assert.equal(delivery.sent.at(-2)!.line, "will really appreciate this");
+  assert.match(delivery.sent.at(-1)!.note!, /newer card/);
 });
 
 test("Slack is down when a snooze ends: the card still comes back", async () => {
@@ -354,6 +355,57 @@ test("if the tool can't say whether a ticket still exists, the reminder goes out
   assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 1);
 });
 
+test("the overdue card replaces the first one, so a ticket never has two cards with buttons", async () => {
+  const { delivery, nudgesAt, store } = await dueOnThe22nd();
+  const closed: string[] = [];
+  const close = delivery.close.bind(delivery);
+  delivery.close = async (card, state, note) => (closed.push(card.ts), close(card, state, note));
+  const first = store.task("fake", "t1")!.card!.ts;
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 1);
+  assert.deepEqual(closed, [first]);
+  assert.match(delivery.sent.at(-1)!.note!, /newer card/);
+  assert.notEqual(store.task("fake", "t1")!.card!.ts, first);
+});
+
+test("the overdue card counts even if the first one can't be closed", async () => {
+  const { delivery, nudgesAt } = await dueOnThe22nd();
+  delivery.close = async () => { throw new Error("message_not_found"); };
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 1);
+});
+
+test("finishing a ticket while its overdue card is on the way keeps the +♥ and closes the late card", async () => {
+  const { delivery, engine, nudgesAt, store } = await dueOnThe22nd();
+  const entry = store.task("fake", "t1")!;
+  const first = entry.card!;
+  const closed: string[] = [];
+  const close = delivery.close.bind(delivery);
+  delivery.close = async (card, state, note) => (closed.push(card.ts), close(card, state, note));
+  const sendJob = delivery.sendJob.bind(delivery);
+  delivery.sendJob = async (...args) => {
+    await engine.finishFromSlack(stateOf(entry), first, "SLACK_MEHUL");
+    return sendJob(...args);
+  };
+  await nudgesAt("2026-12-24T12:00:00Z");
+  assert.equal(entry.task.status, "done");
+  assert.equal(entry.card!.ts, first.ts);
+  assert.equal(closed.length, 1);
+  assert.notEqual(closed[0], first.ts);
+  assert.equal(delivery.sent.filter((x) => x.kind === "celebrate").length, 1);
+});
+
+test("a ticket that drops out of the filter when it's finished is still celebrated, without asking forever", async () => {
+  const { connector, delivery, nudgesAt } = await dueOnThe22nd();
+  let asked = 0;
+  const fetchTask = connector.fetchTask.bind(connector);
+  connector.fetchTask = async (t) => ((asked += 1), fetchTask(t));
+  connector.set({ ...connector.tasks.get("t1")!, status: "done" });
+  connector.fetchAssigned = async () => []; // JIRA_JQL="resolution = Unresolved", say
+  assert.equal(await nudgesAt("2026-12-24T12:00:00Z"), 0);
+  assert.equal(await nudgesAt("2026-12-24T13:00:00Z"), 0);
+  assert.equal(delivery.sent.at(-1)!.kind, "celebrate");
+  assert.equal(asked, 1);
+});
+
 // ---------- Syncing and status ----------
 
 test("a sync asked for during another one still finds what was just added", async () => {
@@ -379,10 +431,10 @@ test("status recovers when the ticket tool was down as Crew started", async () =
   const { connector, engine } = setup();
   connector.check = async () => { throw new Error("network down"); };
   const fetchAssigned = connector.fetchAssigned.bind(connector);
-  connector.fetchAssigned = async () => { throw new Error("network down"); };
+  connector.fetchAssigned = async () => { throw new Error("Fake: network down"); };
   await engine.start();
   await sleep(5);
-  assert.match(statusLine(engine.statuses()[0]!), /:warning:.*network down/);
+  assert.equal(statusLine(engine.statuses()[0]!), ":warning: *Fake*: network down");
 
   connector.fetchAssigned = fetchAssigned;
   await engine.syncNow("fake");

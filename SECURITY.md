@@ -1,6 +1,6 @@
 # Security
 
-Crew handles Slack tokens (and, later, Jira tokens and AI keys), so security reports matter a lot to us.
+Crew handles Slack, Jira and Linear tokens, so security reports matter a lot to us.
 
 ## Reporting a vulnerability
 
@@ -15,6 +15,7 @@ You'll get a reply as soon as possible. Once it's fixed, we're happy to credit y
 ## Keeping your install safe
 
 - Keep tokens and keys in environment variables (`.env` locally, or your host's secret manager). Never commit them.
-- Crew needs no public URL. Don't expose it to the internet unless you're deliberately using webhooks.
-- Give the Jira account Crew uses *(coming soon)* access to only the projects it needs.
-- If a token leaks, rotate it right away: Slack app settings → **OAuth & Permissions** / **Basic Information**.
+- Crew needs no public URL. Don't expose it to the internet.
+- Give the Jira or Linear account Crew uses access to only the projects or teams it needs.
+- If a token leaks, replace it right away: in Slack's app settings (**OAuth & Permissions** and **Basic Information**),
+  [Atlassian's API tokens](https://id.atlassian.com/manage-profile/security/api-tokens), or Linear → **Settings → Security & access**.
