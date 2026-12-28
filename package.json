@@ -43,7 +43,7 @@
     "@slack/bolt": "^5.2.1",
     "dotenv": "^18.0.10",
     "gifenc": "^1.0.3",
-    "satori": "^0.67.0",
+    "satori": "^0.67.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
